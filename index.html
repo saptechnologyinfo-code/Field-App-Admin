@@ -1822,10 +1822,10 @@ const W=1200, G=10, KEY='pd_draft_v1';
 const WK={c:['CCTV cable','#d62828','12 8'],f:['Fiber optic','#7c3aed','2 6'],p:['Power cable','#111827','16 6 3 6'],l:['LAN / UTP','#1e8e5a','10 6']};
 const WP={c:[[214,40,40],[6,4]],f:[[124,58,237],[1,4]],p:[[17,24,39],[8,3,2,3]],l:[[30,142,90],[5,3]]};
 const EQ={sw:['SW','PoE switch'],jb:['JB','Junction box'],pw:['PWR','Power point'],tv:['TV','TV / monitor'],rk:['RACK','Network rack'],ups:['UPS','UPS'],ap:['AP','WiFi AP'],pl:['POLE','Pole'],dr:['DOOR','Door']};
-const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',v:'DVR/NVR',tx:'Text',m:'Measure',c:'Camera'};
-const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
+const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',v:'DVR/NVR',tx:'Text',m:'Measure',door:'Door',c:'Camera'};
+const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
 const mkSheet=i=>({title:['GROUND FLOOR','FIRST FLOOR','SECOND FLOOR','THIRD FLOOR'][i]||'FLOOR '+(i+1),no:'CCTV-0'+(i+1),it:[]});
-let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw'},space=false,built=false,saveT=0,cloud=null;
+let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw',s:'a',d:'s'},space=false,built=false,saveT=0,cloud=null;
 const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,cur:P.cur,sh:P.sh});
 const mpu=()=>(+P.scale||5)/50, plen=p=>{let t=0;for(let j=1;j<p.length;j++)t+=Math.hypot(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1]);return t*mpu();};
 
@@ -1834,6 +1834,7 @@ function fitVB(){const r=svg().getBoundingClientRect(); if(!r.width) return fals
 function world(e){const r=svg().getBoundingClientRect(); return {x:vb.x+(e.clientX-r.left)/r.width*vb.w,y:vb.y+(e.clientY-r.top)/r.height*vb.h};}
 const dS=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a[0])*dx+(p.y-a[1])*dy)/l)):0;return Math.hypot(p.x-a[0]-t*dx,p.y-a[1]-t*dy);};
 function bb(i){
+  if(i.t=='door'){const q=doorShape(i).lines.flat(),xs=q.map(p=>p[0]),ys=q.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];}
   if(i.pts){const xs=i.pts.map(p=>p[0]),ys=i.pts.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];}
   if(i.x1!=null) return [Math.min(i.x1,i.x2),Math.min(i.y1,i.y2),Math.max(i.x1,i.x2),Math.max(i.y1,i.y2)];
   return [i.x-18,i.y-12,i.x+18,i.y+12];
@@ -1848,7 +1849,8 @@ function sp(p){
 function ortho(l,pt,shift){const t=chain?chain.t:tool; const f=(t=='w'||t=='g'||t=='d')?!shift:shift; if(!f) return pt; return Math.abs(pt[0]-l[0])>=Math.abs(pt[1]-l[1])?[pt[0],l[1]]:[l[0],pt[1]];}
 function hit(p){
   const tol=8*pxw(), it=cur().it;
-  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.hd||i.lk) continue; let d=1e9;
+  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.t=='door'&&!i.hd&&!i.lk&&doorDist(i,p)<tol+6) return i; }
+  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.hd||i.lk||i.t=='door') continue; let d=1e9;
     if(i.pts){for(let j=1;j<i.pts.length;j++) d=Math.min(d,dS(p,i.pts[j-1],i.pts[j]));}
     else if(i.x1!=null){const a=[i.x1,i.y1],b=[i.x2,i.y1],c=[i.x2,i.y2],e=[i.x1,i.y2]; d=Math.min(dS(p,a,b),dS(p,b,c),dS(p,c,e),dS(p,e,a));}
     else d=Math.hypot(p.x-i.x,p.y-i.y)-(i.t=='c'?11*zs(i)-9:(i.t=='v'||i.t=='e'?12:i.t=='tx'?10:2)*zs(i));
@@ -1898,6 +1900,64 @@ function camSvg(i,n){
 }
 /* scales a fixed-size symbol (text, DVR, equipment, pillar) around its own position */
 const sized=(i,s)=>zs(i)==1?s:'<g transform="translate('+i.x+' '+i.y+') scale('+zs(i)+') translate('+(-i.x)+' '+(-i.y)+')">'+s+'</g>';
+/* ---------- building parts & doors ---------- */
+const DOORS={s:'Single door',d:'Double door',l:'Sliding door',o:'Opening only'};
+const doorW=i=>lim(i.w,20,300,40);
+/* gap = area cut out of the wall, lines = door drawing; both in plan coordinates */
+function doorShape(i){
+  const w=doorW(i), h=w/2, fl=i.fl<0?-1:1, hg=i.hg<0?-1:1, th=(+i.th||5)/2+1, c=Math.cos((+i.a||0)*Math.PI/180), s=Math.sin((+i.a||0)*Math.PI/180);
+  const P=(x,y)=>[i.x+x*c-y*s, i.y+x*s+y*c], L=pts=>pts.map(p=>P(p[0],p[1]));
+  const lines=[L([[-h,-th-2],[-h,th+2]]), L([[h,-th-2],[h,th+2]])]; // door frame ends
+  const leaf=(hx,dir,len)=>{ const arc=[]; for(let t=0;t<=90;t+=7.5){const r=t*Math.PI/180; arc.push([hx+dir*len*Math.cos(r),-fl*len*Math.sin(r)]);} lines.push(L([[hx,0],[hx,-fl*len]]), L(arc)); };
+  if(i.k=='d'){ leaf(-h,1,h); leaf(h,-1,h); }
+  else if(i.k=='l'){ lines.push(L([[-h,-3],[w*.08,-3]]), L([[-w*.08,3],[h,3]])); }
+  else if(i.k!='o') leaf(-hg*h,hg,w);
+  return {gap:L([[-h,-th],[h,-th],[h,th],[-h,th]]), lines};
+}
+const doorSvg=(i,hl)=>{ const d=doorShape(i), pp=a=>a.map(p=>p.join(',')).join(' ');
+  return '<polygon points="'+pp(d.gap)+'" fill="#fff" stroke="none"/>'+d.lines.map(l=>(hl?'<polyline points="'+pp(l)+'" fill="none" stroke="#f5b82e" stroke-width="9" stroke-opacity=".6"/>':'')+'<polyline points="'+pp(l)+'" fill="none" stroke="#1f2a44" stroke-width="2"/>').join(''); };
+const doorDist=(i,p)=>{ const r=(+i.a||0)*Math.PI/180, h=doorW(i)/2, a=[i.x-h*Math.cos(r),i.y-h*Math.sin(r)], b=[i.x+h*Math.cos(r),i.y+h*Math.sin(r)]; return dS(p,a,b); };
+/* moves a door onto the nearest wall / glass / boundary / building side and turns it to match */
+function snapDoor(d,items,tol){
+  let best=null;
+  items.forEach(o=>{ if(o.hd) return; let segs=[];
+    if(o.pts&&'wgd'.includes(o.t)) for(let j=1;j<o.pts.length;j++) segs.push([o.pts[j-1],o.pts[j]]);
+    else if(o.x1!=null){ const A=[o.x1,o.y1],B=[o.x2,o.y1],C=[o.x2,o.y2],D=[o.x1,o.y2]; segs=[[A,B],[B,C],[D,C],[A,D]]; }
+    segs.forEach(([a,b])=>{ const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy); if(!len) return;
+      let t=((d.x-a[0])*dx+(d.y-a[1])*dy)/(len*len); const raw=Math.max(0,Math.min(1,t)), dist=Math.hypot(d.x-a[0]-raw*dx,d.y-a[1]-raw*dy);
+      if(dist<tol&&(!best||dist<best.dist)){ const m=Math.min(.5,doorW(d)/2/len); t=Math.max(m,Math.min(1-m,t)); // keep the whole door on the wall
+        best={dist,x:a[0]+t*dx,y:a[1]+t*dy,a:deg(Math.atan2(dy,dx)*180/Math.PI)%180,th:(o.t=='b'?4:o.t=='d'||o.t=='o'?2.5:5)*zs(o)}; } });
+  });
+  if(best){ d.x=Math.round(best.x*10)/10; d.y=Math.round(best.y*10)/10; d.a=Math.round(best.a*10)/10; d.th=best.th; }
+  return !!best;
+}
+const newDoor=(x,y,k)=>({t:'door',x,y,a:0,w:40,k:k||'s',fl:1,hg:1});
+/* splits a building / open area into n equal parts, or in two at position "at".
+   dir 'v' = upright dividing wall (parts side by side), 'h' = level wall (parts one above the other) */
+function splitBox(b,dir,n,at){
+  const x0=Math.min(b.x1,b.x2),x1=Math.max(b.x1,b.x2),y0=Math.min(b.y1,b.y2),y1=Math.max(b.y1,b.y2), lo=dir=='v'?x0:y0, hi=dir=='v'?x1:y1;
+  const cuts=at!=null?[at]:Array.from({length:n-1},(_,k)=>Math.round(lo+(hi-lo)*(k+1)/n));
+  const edge=[lo,...cuts,hi];
+  if(edge.some((v,k)=>k&&v-edge[k-1]<20)) return null; // a part would be too small
+  return edge.slice(1).map((v,k)=>({...b,l:k?'':b.l,...(dir=='v'?{x1:edge[k],x2:v,y1:y0,y2:y1}:{x1:x0,x2:x1,y1:edge[k],y2:v})}));
+}
+/* splits the topmost box under the pointer; returns the new parts */
+function splitAt(items,p,mode,sn){
+  for(let k=items.length-1;k>=0;k--){ const b=items[k]; if(b.x1==null||b.hd||b.lk) continue;
+    const w=Math.abs(b.x2-b.x1), h=Math.abs(b.y2-b.y1);
+    if(p.x<=Math.min(b.x1,b.x2)||p.x>=Math.max(b.x1,b.x2)||p.y<=Math.min(b.y1,b.y2)||p.y>=Math.max(b.y1,b.y2)) continue;
+    const dir=mode=='v'||mode=='h'?mode:(w>=h?'v':'h'), parts=splitBox(b,dir,2,sn(dir=='v'?p.x:p.y));
+    if(parts) items.splice(k,1,...parts); return parts;
+  }
+  return null;
+}
+/* doors are drawn above all walls and buildings, but under cameras and symbols added after them */
+function drawOrder(items){
+  const rest=items.filter(i=>i.t!='door'), doors=items.filter(i=>i.t=='door'); let at=0;
+  rest.forEach((i,k)=>{ if(i.pts||i.x1!=null) at=k+1; }); rest.splice(at,0,...doors); return rest;
+}
+const splitButtons=()=>[['v',2],['v',3],['v',4],['h',2],['h',3],['h',4]].map(([d,n])=>'<button class="pb" data-split="'+d+n+'" title="'+n+' parts '+(d=='v'?'side by side':'stacked')+'">'+(d=='v'?'▥ ':'▤ ')+n+'</button>').join('');
+const SPLITS=[['a','Auto (across the long side)'],['v','Upright wall ┃'],['h','Level wall ━']];
 const cams=()=>cur().it.filter(i=>i.t=='c'&&!i.hd);
 
 /* ---------- render ---------- */
@@ -1916,6 +1976,7 @@ function itemSvg(i,n){
   if(i.t=='e') return sized(i,'<rect x="'+(i.x-20)+'" y="'+(i.y-10)+'" width="40" height="20" rx="4" fill="#fff" stroke="#1f2a44" stroke-width="2"/><text x="'+i.x+'" y="'+(i.y+4)+'" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2a44" font-family="Arial">'+EQ[i.k||'sw'][0]+'</text>');
   if(i.t=='tx') return sized(i,'<text x="'+i.x+'" y="'+i.y+'" font-size="18" font-weight="700" fill="#6b7280" font-family="Arial">'+E(i.s)+'</text>');
   if(i.t=='c') return camSvg(i,n);
+  if(i.t=='door') return doorSvg(i);
   return '';
 }
 function render(){
@@ -1923,7 +1984,7 @@ function render(){
   s+='<defs><pattern id="pdg" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#9aa3b2" stroke-opacity=".35" stroke-width="'+px*.8+'"/></pattern></defs>';
   s+='<rect x="0" y="0" width="'+W+'" height="800" fill="#fff" stroke="#111" stroke-opacity=".25" stroke-width="'+px+'"/>'+(gridOn?'<rect x="0" y="0" width="'+W+'" height="800" fill="url(#pdg)"/>':'');
   if(bg) s+='<image href="'+bg+'" x="0" y="0" width="'+W+'" height="800" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
-  cur().it.forEach(i=>{ if(i.hd) return; if(i.t=='c') n++; s+=itemSvg(i,n); });
+  drawOrder(cur().it).forEach(i=>{ if(i.hd) return; if(i.t=='c') n++; s+=itemSvg(i,n); });
   S.forEach(i=>{ if(i.hd) return; const b=bb(i),pad=6*px; s+='<rect x="'+(b[0]-pad)+'" y="'+(b[1]-pad)+'" width="'+(b[2]-b[0]+2*pad)+'" height="'+(b[3]-b[1]+2*pad)+'" fill="none" stroke="#1f6feb" stroke-width="'+px*1.2+'" stroke-dasharray="'+4*px+' '+3*px+'"/>'; });
   const hs=handles();
   hs.filter(h=>h.k=='dir'||h.k=='rad').forEach(h=>s+='<line x1="'+S[0].x+'" y1="'+S[0].y+'" x2="'+h.x+'" y2="'+h.y+'" stroke="#1f6feb" stroke-width="'+px+'"/>');
@@ -1994,6 +2055,9 @@ function down(e){
     panels(); render(); return;
   }
   const pt=sp(p), it=cur().it;
+  if(tool=='s'){ const before=JSON.stringify(core()), parts=splitAt(it,p,opt.s,v=>snapOn?Math.round(v/G)*G:v);
+    if(parts){ und.push(before); red=[]; S=parts; touch(); } else msg('Click inside a building, not too close to its side'); return; }
+  if(tool=='k'){ hpush(); const dr=newDoor(p.x,p.y,opt.d); if(!snapDoor(dr,it,Math.max(25,14*pxw()))){ dr.x=pt[0]; dr.y=pt[1]; } it.push(dr); S=[dr]; touch(); return; }
   if('wgdrm'.includes(tool)){
     if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; it.push(chain); }
     else{ const l=chain.pts[chain.pts.length-1], n2=ortho(l,pt,e.shiftKey); if(n2[0]==l[0]&&n2[1]==l[1]) return; chain.pts.push(n2); if(tool=='m') finish(); }
@@ -2025,6 +2089,7 @@ function up(){
       const f=cur().it.filter(i=>{ if(i.hd||i.lk) return false; const k=bb(i); return k[0]<x1&&k[2]>x0&&k[1]<y1&&k[3]>y0; }); S=d.add?[...new Set(S.concat(f))]:f; } panels(); render(); return; }
   if(d.k=='box'){ const b=d.b; if(b.x1==b.x2||b.y1==b.y2){ const it=cur().it; it.splice(it.indexOf(b),1); S=[]; } touch(); return; }
   if(d.k=='mv'&&!d.moved){ panels(); return; }
+  if(d.k=='mv'&&S.length==1&&S[0].t=='door') snapDoor(S[0],cur().it,Math.max(15,10*pxw()));
   touch();
 }
 function wheel(e){ e.preventDefault(); const p=world(e), f=e.deltaY>0?1.12:1/1.12; vb.x=p.x-(p.x-vb.x)*f; vb.y=p.y-(p.y-vb.y)*f; vb.w*=f; render(); }
@@ -2060,10 +2125,12 @@ function props(){
   if(i.t=='c') h+=fld('Type',sel('ty',i.ty||'',[['','—'],['Bullet','Bullet'],['Dome','Dome'],['PTZ','PTZ']]))+fld('View',sel('m',i.m||'s',[['s','Single direction'],['2','Two-way'],['d','Dome 360°']]))+viewFields(i)+fld('Location',' <input data-f="d" value="'+E(i.d||'')+'" placeholder="Location / coverage">');
   if(i.x1!=null) h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
   if(i.pts){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+'<div class="pd-n">'+i.pts.length+' points · length '+plen(i.pts).toFixed(1)+' m</div>'; }
+  if(i.x1!=null) h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
+  if(i.t=='door') h+=fld('Door type',sel('k',i.k||'s',Object.entries(DOORS)))+fld('Width','<input type="number" data-n="1" data-f="w" value="'+Math.round(doorW(i))+'">')+fld('Angle °',num('a',i.a))+'<div class="pd-r"><button data-flip="hg">⇆ Hinge side</button><button data-flip="fl">⇅ Opening side</button></div>';
   if(i.t=='e') h+=fld('Equipment',sel('k',i.k||'sw',Object.keys(EQ).map(x=>[x,EQ[x][1]])));
   if(i.t=='tx') h+=fld('Text','<input data-f="s" value="'+E(i.s)+'">');
   if(i.x!=null) h+=fld('X / Y',num('x',i.x)+num('y',i.y));
-  h+=sizeField();
+  if(i.t!='door') h+=sizeField();
   h+='<label class="pd-ck"><input type="checkbox" data-f="lk"'+(i.lk?' checked':'')+'> Locked</label><label class="pd-ck"><input type="checkbox" data-f="hd"'+(i.hd?' checked':'')+'> Hidden</label>';
   h+='<div class="pd-r"><button data-a="front">To front</button><button data-a="back">To back</button><button data-a="dup">Duplicate</button><button data-a="del">Delete</button></div>';
   return h;
@@ -2074,6 +2141,8 @@ function panels(){
     +fld('Sheet title','<input data-sf="title" value="'+E(c.title)+'">')+fld('Drawing no.','<input data-sf="no" value="'+E(c.no)+'">')+fld('Scale (m per grid sq.)','<input type="number" step="0.5" data-pf="scale" value="'+P.scale+'">')
     +'<div class="pd-r"><button data-a="dupsh">Duplicate sheet</button><button data-a="delsh">Delete sheet</button></div>');
   if(tool=='r') h+=sec('Wire type',sel('ok',opt.k,Object.keys(WK).map(x=>[x,WK[x][0]])));
+  if(tool=='s') h+=sec('Split direction',sel('os',opt.s,SPLITS)+'<div class="pd-n">Click inside a building where the dividing wall should go.</div>');
+  if(tool=='k') h+=sec('Door type',sel('od',opt.d,Object.entries(DOORS))+'<div class="pd-n">Click on a wall or building side.</div>');
   if(tool=='e') h+=sec('Equipment',sel('oe',opt.e,Object.keys(EQ).map(x=>[x,EQ[x][1]])));
   h+=sec('Properties',props());
   let n=0; const rows=c.it.map((i,k)=>{ if(i.t=='c'&&!i.hd) n++; return '<div class="pd-l'+(S.includes(i)?' on':'')+'" data-li="'+k+'"><span>'+E(nm(i,i.t=='c'?n:0))+'</span><button data-tg="hd" data-i="'+k+'">'+(i.hd?'🚫':'👁')+'</button><button data-tg="lk" data-i="'+k+'">'+(i.lk?'🔒':'🔓')+'</button></div>'; });
@@ -2126,6 +2195,9 @@ function sheetPdf(d,s,idx,total){
       }
       if(i.t=='m'&&q.length>1){d.setTextColor(...blue); d.setFont('helvetica','bold'); d.setFontSize(8); d.text(plen(i.pts).toFixed(1)+' m',(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2-3,{align:'center'});}
       });
+    it.forEach(i=>{ if(i.t!='door') return; const sh=doorShape(i), M=a=>a.map(p=>T(p[0],p[1]));
+      d.setFillColor(255,255,255); poly(M(sh.gap),'F'); d.setDrawColor(...navy); d.setLineWidth(1);
+      sh.lines.forEach(l=>{const q=M(l); for(let j=1;j<q.length;j++) d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}); });
     it.forEach(i=>{ const c=i.x!=null?T(i.x,i.y):null, z=zs(i);
       if(i.t=='p'){d.setFillColor(255,255,255); d.setDrawColor(0,0,0); d.setLineWidth(1); d.rect(c[0]-4*z,c[1]-4*z,8*z,8*z,'FD');}
       else if(i.t=='v'){d.setFillColor(...navy); d.setDrawColor(0,0,0); d.setLineWidth(1); d.rect(c[0]-14*z,c[1]-7*z,28*z,14*z,'FD'); d.setTextColor(255); d.setFont('helvetica','bold'); d.setFontSize(6.5*z); d.text('DVR/NVR',c[0],c[1]+2.3*z,{align:'center'});}
@@ -2150,6 +2222,7 @@ function sheetPdf(d,s,idx,total){
   y+=24; d.setDrawColor(0,0,0); d.setLineWidth(3); d.line(RX+6,y,RX+34,y); d.text('Wall',RX+40,y+3);
   y+=20; d.setDrawColor(...blue); d.line(RX+6,y,RX+34,y); d.setDrawColor(255,255,255); d.setLineWidth(1); d.line(RX+6,y,RX+34,y); d.text('Glass / window / shopfront',RX+40,y+3);
   y+=20; d.setDrawColor(...grey); d.setLineWidth(1); dash([6,4]); d.line(RX+6,y,RX+34,y); dash([]); d.text('Porch / boundary / open area',RX+40,y+3);
+  if(s.it.some(i=>i.t=='door')){ y+=20; d.setDrawColor(...navy); d.setLineWidth(1); d.line(RX+12,y+6,RX+12,y-8); d.line(RX+12,y-8,RX+22,y-4); d.line(RX+22,y-4,RX+26,y+6); d.line(RX+6,y+6,RX+12,y+6); d.line(RX+26,y+6,RX+34,y+6); d.setTextColor(0,0,0); d.text('Door',RX+40,y+3); }
   const wt={}; s.it.forEach(i=>{if(i.t=='r')wt[i.k||'c']=(wt[i.k||'c']||0)+plen(i.pts);});
   Object.keys(wt).forEach(k=>{y+=20; d.setDrawColor(...WP[k][0]); d.setLineWidth(1.6); dash(WP[k][1]); d.line(RX+6,y,RX+34,y); dash([]); d.setTextColor(0,0,0); d.text(WK[k][0]+' (approx. '+wt[k].toFixed(0)+' m)',RX+40,y+3);});
   y+=34; hd(y,'CAMERA SCHEDULE'); y+=34; d.setFont('helvetica','bold'); d.setFontSize(8); d.text('No.',RX+6,y-6); d.text('Location / Coverage',RX+34,y-6);
@@ -2204,7 +2277,7 @@ function build(){
     const t=e.target,ds=t.dataset;
     if(ds.sz){ S.forEach(i=>{if(!i.lk) i.sz=+t.value/100;}); q('#pdSzV').textContent=t.value+'%'; soft(); }
     else if(ds.vw!=null&&S[0]){ if(t.value===''||(ds.vk!='a'&&!(+t.value>0))) return; setView(S[0],+ds.vw,{[ds.vk]:+t.value}); soft(); }
-    else if(ds.f&&ds.f!='ok'&&ds.f!='oe'&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); soft(); }
+    else if(ds.f&&!['ok','oe','os','od'].includes(ds.f)&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); soft(); }
     else if(ds.sf){ cur()[ds.sf]=t.value; soft(); }
     else if(ds.pf){ P.scale=+t.value||5; soft(); }
     else if(ds.cd!=null){ cams()[+ds.cd].d=t.value; soft(); }
@@ -2213,7 +2286,7 @@ function build(){
     const t=e.target,ds=t.dataset;
     if(ds.f=='t'&&S[0]&&S[0].x1!=null){} 
     if(t.id==undefined&&t.tagName=='SELECT'&&t.dataset.f=='ok'){}
-    if(ds.f=='ok'||ds.f=='oe'){ if(ds.f=='ok') opt.k=t.value; else opt.e=t.value; return; }
+    if(['ok','oe','os','od'].includes(ds.f)){ opt[ds.f[1]]=t.value; return; }
     if(ds.f||ds.sf||ds.pf||ds.sz||ds.vw!=null) touch();
   });
   side.addEventListener('click',e=>{
@@ -2221,6 +2294,8 @@ function build(){
     if(b&&b.dataset.sh!=null){ finish(); S=[]; P.cur=+b.dataset.sh; fit(); panels(); return; }
     if(b&&b.dataset.tg){ hpush(); const i=cur().it[+b.dataset.i]; i[b.dataset.tg]=!i[b.dataset.tg]; if(i.hd||i.lk) S=S.filter(x=>x!=i); touch(); return; }
     if(b&&b.dataset.al){ align(b.dataset.al); return; }
+    if(b&&b.dataset.split&&S[0]){ const parts=splitBox(S[0],b.dataset.split[0],+b.dataset.split[1]); if(!parts){ msg('This building is too small for that many parts'); return; } hpush(); const it=cur().it; it.splice(it.indexOf(S[0]),1,...parts); S=parts; touch(); return; }
+    if(b&&b.dataset.flip&&S[0]){ hpush(); S[0][b.dataset.flip]=S[0][b.dataset.flip]<0?1:-1; touch(); return; }
     if(b&&b.dataset.a){ const k=b.dataset.a;
       if(k=='del') del(); else if(k=='dup'){copy(); paste();} else if(k=='front'||k=='back') order(k);
       else if(k=='addsh'){hpush(); P.sh.push(mkSheet(P.sh.length)); P.cur=P.sh.length-1; S=[]; touch(); fit();}
