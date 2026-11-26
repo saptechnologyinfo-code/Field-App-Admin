@@ -1917,9 +1917,32 @@ function touch(){ dirty=true; autosave(); render(); panels(); status(); }
 function apply(c){ P.proj=c.proj; P.scale=c.scale; P.sh=c.sh; P.cur=Math.min(c.cur,c.sh.length-1); S=[]; chain=null; q('#pdName').value=P.proj||''; touch(); }
 function undo(){ if(!und.length) return; red.push(JSON.stringify(core())); apply(JSON.parse(und.pop())); }
 function redo(){ if(!red.length) return; und.push(JSON.stringify(core())); apply(JSON.parse(red.pop())); }
-function load(d,meta,mark){
+/* Checks a plan before it is shown. Also converts sheets saved in the other
+   format (separate wall / glass / porch / camera lists) into this editor's items. */
+function normPlan(d){
+  const bad=()=>{ throw new Error('This plan cannot be opened: its saved data is not in a format this editor understands.'); };
+  if(!d||!Array.isArray(d.sh)) bad();
+  let converted=false;
+  const sh=d.sh.map((s,n)=>{
+    if(s&&Array.isArray(s.it)) return s;
+    if(!s||!Array.isArray(s.w)||!Array.isArray(s.c)) bad();
+    converted=true;
+    const line=t=>l=>({t,pts:[[l[0],l[1]],[l[2],l[3]]]});
+    const it=[].concat(
+      s.w.map(line('w')), (s.g||[]).map(line('g')), (s.p||[]).map(line('d')),
+      (s.t||[]).map(x=>({t:'tx',x:x.x-String(x.s).length*6,y:x.y,s:x.s})),
+      (s.r||[]).map(x=>({t:'v',x:x.x,y:x.y})),
+      s.c.map(c=>({t:'c',x:c.x,y:c.y,a:c.a,m:'s',d:'',ty:['Bullet','Dome','PTZ'].includes(c.k)?c.k:''})));
+    return {title:String(s.title||'PLAN '+(n+1)).replace(/^CCTV LAYOUT PLAN - /i,''),no:s.no||'CCTV-0'+(n+1),it};
+  });
+  const proj=d.proj||String((d.info&&d.info.project)||'').replace(/^CCTV INSTALLATION - /i,'');
+  return {proj,scale:d.scale,sh,converted};
+}
+function load(raw,meta,mark){
+  const d=normPlan(raw);
   P={proj:d.proj||'',scale:d.scale||5,cur:0,sh:(d.sh&&d.sh.length?d.sh:[mkSheet(0)]),cloud:meta||null};
-  S=[]; und=[]; red=[]; chain=null; dirty=!!mark; q('#pdName').value=P.proj; panels(); fit(); status();
+  S=[]; und=[]; red=[]; chain=null; dirty=!!mark||d.converted; q('#pdName').value=P.proj; panels(); fit(); status();
+  if(d.converted) msg('Plan converted to this editor — check it, then press Save');
 }
 function finish(){ if(!chain) return; const it=cur().it; if(chain.pts.length<2) it.splice(it.indexOf(chain),1); else S=[chain]; chain=null; hover=null; touch(); }
 function setTool(t){ finish(); tool=t; q('#pdTools').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t==t)); q('#pdCv').style.cursor=t=='hand'?'grab':(t=='sel'?'default':'crosshair'); panels(); render(); }
@@ -2182,11 +2205,13 @@ function key(e){
 async function save(){ finish(); const ok=await cloud.save(''); if(ok){ dirty=false; status(); } }
 function close(){ if(dirty&&!confirm('You have unsaved changes. Close the editor anyway?\n(They stay on this computer as a draft.)')) return; finish(); q('#pd').classList.add('hidden'); open=false; if(window.PlanDesktop&&PlanDesktop.onClose) PlanDesktop.onClose(); }
 function openEditor(d,meta){
+  if(d) normPlan(d); // fail before the editor opens, not on a blank screen
   build(); open=true; q('#pd').classList.remove('hidden');
   if(!d){ let dr=null; try{dr=JSON.parse(localStorage.getItem(KEY));}catch(e){}
     if(dr&&dr.dirty&&dr.core&&dr.core.sh&&confirm('Restore your unsaved draft from the last session?')){ load(dr.core,dr.cloud,true); return setTool('sel'); }
     d={proj:'',scale:5,sh:[mkSheet(0)]}; }
   load(d,meta||null,false); setTool('sel'); setTimeout(fit,30);
+  if(d.sh.some(s=>!Array.isArray(s.it))) setTimeout(()=>msg('Plan converted to this editor — check it, then press Save'),60);
 }
 
 /* ---------- admin "Plans" tab ---------- */
