@@ -2207,7 +2207,7 @@ const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar
 const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['rv','Q','Reservoir (Q) — drag to draw','💧'],['rd','A','Road (A) — click points, double-click to finish','🛣'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
 const mkSheet=i=>({title:['GROUND FLOOR','FIRST FLOOR','SECOND FLOOR','THIRD FLOOR'][i]||'FLOOR '+(i+1),no:'CCTV-0'+(i+1),it:[]});
 let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw',s:'a',d:'s',v:'round',w:6},space=false,built=false,saveT=0,cloud=null;
-const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,unit:P.unit,cur:P.cur,sh:P.sh});
+const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,unit:P.unit,mw:P.mw,mh:P.mh,cur:P.cur,sh:P.sh});
 const mpu=()=>(+P.scale||5)/50, plen=p=>{let t=0;for(let j=1;j<p.length;j++)t+=Math.hypot(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1]);return t*mpu();};
 /* ---------- units ----------
    P.scale is always stored as metres per grid square; the chosen unit only changes what is shown and typed. */
@@ -2216,10 +2216,28 @@ const un=u=>UN[u]||UN[P.unit]||UN.m;
 const fmt=(m,u)=>{const x=un(u);return (m*x[1]).toFixed(x[2])+' '+x[0];};
 const toU=(m,u)=>+(m*un(u)[1]).toFixed(un(u)[2]+1), fromU=v=>v/un()[1];
 const fmtArea=m2=>{const x=un();return (m2*x[1]*x[1]).toFixed(x[0]=='km'?5:x[0]=='cm'?0:1)+' '+x[0]+'²';};
+/* ---------- map size ----------
+   P.mw / P.mh = map size in drawing units (not set = the original 1200 x 800 sheet). */
+const MW=()=>+P.mw||W, MH=()=>+P.mh||800;
+/* a round grid step (1, 2, 2.5 or 5 x 10^n) giving about 20 squares along the long side */
+const niceStep=v=>{const e=Math.pow(10,Math.floor(Math.log10(v))); return [1,2,2.5,5,10].map(k=>k*e).find(k=>k>=v*.999);};
+/* resizes the map to w x h metres. Everything already drawn keeps its real size and position. */
+function setMapSize(w,h){
+  const step=fromU(niceStep(Math.max(w,h)*un()[1]/20)), f=mpu()/(step/50), R=v=>Math.round(v*f*10)/10;
+  P.sh.forEach(sh=>sh.it.forEach(i=>{
+    if(i.t=='c'){ i.rg=R(view(i,0).r); if(i.m=='2') i.rg2=R(view(i,1).r); }
+    if(i.t=='rd') i.w=R(lim(i.w,1,6000,60));
+    if(i.t=='door'){ i.w=R(doorW(i)); if(i.th) i.th=R(+i.th); }
+    if(i.pts) i.pts=i.pts.map(p=>[R(p[0]),R(p[1])]);
+    else if(i.x1!=null){ i.x1=R(i.x1); i.y1=R(i.y1); i.x2=R(i.x2); i.y2=R(i.y2); }
+    else { i.x=R(i.x); i.y=R(i.y); }
+  }));
+  P.scale=step; P.mw=Math.round(w/step*500)/10; P.mh=Math.round(h/step*500)/10;
+}
 /* ---------- reservoirs & roads ---------- */
 const RES={round:'Rounded rectangle',rect:'Rectangle',circle:'Circle',oval:'Oval',hex:'Hexagon',free:'Free shape (click points)'};
 const ground=i=>i.t=='rv'||i.t=='rd';
-const roadW=i=>lim(i.w,4,600,60)*zs(i);
+const roadW=i=>lim(i.w,1,6000,60)*zs(i);
 const ppts=a=>a.map(p=>p.join(',')).join(' ');
 const hexPts=b=>{const w=b[2]-b[0],h=b[3]-b[1];return [[b[0]+w/4,b[1]],[b[2]-w/4,b[1]],[b[2],b[1]+h/2],[b[2]-w/4,b[3]],[b[0]+w/4,b[3]],[b[0],b[1]+h/2]];};
 const corner=b=>Math.min(b[2]-b[0],b[3]-b[1])*.22;
@@ -2258,7 +2276,7 @@ function roadLabel(pts){
   if(!best) return null; let an=Math.atan2(best.b[1]-best.a[1],best.b[0]-best.a[0])*180/Math.PI; if(an>90) an-=180; if(an<=-90) an+=180;
   return {x:(best.a[0]+best.b[0])/2,y:(best.a[1]+best.b[1])/2,a:an};
 }
-const roadText=i=>[i.l,i.dim?fmt(plen(i.pts))+' × '+fmt(lim(i.w,4,600,60)*zs(i)*mpu())+' wide':''].filter(Boolean).join('  ·  ');
+const roadText=i=>[i.l,i.dim?fmt(plen(i.pts))+' × '+fmt(lim(i.w,1,6000,60)*zs(i)*mpu())+' wide':''].filter(Boolean).join('  ·  ');
 /* layer 0 = kerb, 1 = surface, 2 = centre line and name; drawing by layer lets crossing roads join cleanly */
 function roadSvg(i,layer){
   if(!i.pts||i.pts.length<2) return '';
@@ -2314,7 +2332,7 @@ const wedge=(x,y,a,R,sp)=>{const r=d=>d*Math.PI/180,p=d=>[x+R*Math.cos(r(d)),y+R
    View 2 (two-way cameras only): b, fb, rg2. Missing values = the old defaults. */
 const deg=v=>((v%360)+360)%360, lim=(v,lo,hi,def)=>v==null||v===''||!(+v)?def:Math.max(lo,Math.min(hi,+v));
 const zs=i=>lim(i.sz,.4,4,1);
-const view=(i,k)=>k?{a:deg(i.b!=null?+i.b:+i.a+180),f:lim(i.fb,5,340,60),r:lim(i.rg2,20,600,62)}:{a:deg(+i.a||0),f:lim(i.fa,5,340,60),r:lim(i.rg,20,600,62)};
+const view=(i,k)=>k?{a:deg(i.b!=null?+i.b:+i.a+180),f:lim(i.fb,5,340,60),r:lim(i.rg2,2,6000,62)}:{a:deg(+i.a||0),f:lim(i.fa,5,340,60),r:lim(i.rg,2,6000,62)};
 const views=i=>i.m=='d'?[view(i,0)]:i.m=='2'?[view(i,0),view(i,1)]:[view(i,0)];
 const pinB=i=>{if(i.m=='2'&&i.b==null) i.b=deg(+i.a+180);}; // so turning view 1 leaves view 2 where it is
 function setView(i,k,o){ pinB(i); const key=k?{a:'b',f:'fb',r:'rg2'}:{a:'a',f:'fa',r:'rg'}; for(const n in o) i[key[n]]=Math.round(n=='a'?deg(o[n]):o[n]); }
@@ -2328,8 +2346,8 @@ function camHandles(i){
 /* h = handle being dragged, p = pointer position. A corner moves only its own edge; the other edge stays. */
 function camDrag(i,h,p,snap){
   const d=Math.hypot(p.x-i.x,p.y-i.y); let a=Math.atan2(p.y-i.y,p.x-i.x)*180/Math.PI; if(snap) a=Math.round(a/15)*15;
-  const r=Math.max(20,Math.min(600,d));
-  if(h.k=='rad'){ setView(i,0,{r:Math.max(20,Math.min(600,d/.7))}); return; }
+  const r=Math.max(2,Math.min(6000,d));
+  if(h.k=='rad'){ setView(i,0,{r:Math.max(2,Math.min(6000,d/.7))}); return; }
   if(d<8) return;
   if(h.k=='dir'){ setView(i,h.v,{a,r}); return; }
   const w=view(i,h.v), fixed=h.fixed!=null?h.fixed:(h.fixed=w.a-h.s*w.f/2); // kept for the whole drag, so rounding cannot creep
@@ -2345,7 +2363,7 @@ function camSvg(i,n){
 const sized=(i,s)=>zs(i)==1?s:'<g transform="translate('+i.x+' '+i.y+') scale('+zs(i)+') translate('+(-i.x)+' '+(-i.y)+')">'+s+'</g>';
 /* ---------- building parts & doors ---------- */
 const DOORS={s:'Single door',d:'Double door',l:'Sliding door',o:'Opening only'};
-const doorW=i=>lim(i.w,20,300,40);
+const doorW=i=>lim(i.w,2,3000,40);
 /* gap = area cut out of the wall, lines = door drawing; both in plan coordinates */
 function doorShape(i){
   const w=doorW(i), h=w/2, fl=i.fl<0?-1:1, hg=i.hg<0?-1:1, th=(+i.th||5)/2+1, c=Math.cos((+i.a||0)*Math.PI/180), s=Math.sin((+i.a||0)*Math.PI/180);
@@ -2427,8 +2445,8 @@ function itemSvg(i,n){
 function render(){
   if(!built||!fitVB()) return; const px=pxw(); let s='', n=0;
   s+='<defs><pattern id="pdg" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#9aa3b2" stroke-opacity=".35" stroke-width="'+px*.8+'"/></pattern></defs>';
-  s+='<rect x="0" y="0" width="'+W+'" height="800" fill="#fff" stroke="#111" stroke-opacity=".25" stroke-width="'+px+'"/>'+(gridOn?'<rect x="0" y="0" width="'+W+'" height="800" fill="url(#pdg)"/>':'');
-  if(bg) s+='<image href="'+bg+'" x="0" y="0" width="'+W+'" height="800" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
+  s+='<rect x="0" y="0" width="'+MW()+'" height="'+MH()+'" fill="#fff" stroke="#111" stroke-opacity=".25" stroke-width="'+px+'"/>'+(gridOn?'<rect x="0" y="0" width="'+MW()+'" height="'+MH()+'" fill="url(#pdg)"/>':'');
+  if(bg) s+='<image href="'+bg+'" x="0" y="0" width="'+MW()+'" height="'+MH()+'" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
   const vis=drawOrder(cur().it).filter(i=>!i.hd), roads=vis.filter(i=>i.t=='rd'); let roadsDone=false;
   const drawRoads=()=>{ if(!roadsDone){ roadsDone=true; [0,1,2].forEach(l=>roads.forEach(i=>s+=roadSvg(i,l))); } };
   vis.forEach(i=>{ if(i.t=='rv'){ s+=itemSvg(i,n); return; } drawRoads(); if(i.t=='rd') return; if(i.t=='c') n++; s+=itemSvg(i,n); });
@@ -2439,11 +2457,11 @@ function render(){
   if(chain&&hover){ const l=chain.pts[chain.pts.length-1],h=ortho(l,hover,false); s+='<line x1="'+l[0]+'" y1="'+l[1]+'" x2="'+h[0]+'" y2="'+h[1]+'" stroke="#1f6feb" stroke-width="'+1.5*px+'" stroke-dasharray="'+5*px+' '+4*px+'"/>'; }
   if(drag&&drag.k=='mq'){const a=drag.a,b=drag.b; s+='<rect x="'+Math.min(a.x,b.x)+'" y="'+Math.min(a.y,b.y)+'" width="'+Math.abs(a.x-b.x)+'" height="'+Math.abs(a.y-b.y)+'" fill="#1f6feb" fill-opacity=".1" stroke="#1f6feb" stroke-width="'+px+'"/>';}
   const sv=svg(); sv.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h); sv.innerHTML=s;
-  q('#pdZ').textContent=Math.round(W/vb.w*100)+'%'; q('#pdSel').textContent=S.length?S.length+' selected':'';
+  q('#pdZ').textContent=Math.round(MW()/vb.w*100)+'%'; q('#pdSel').textContent=S.length?S.length+' selected':'';
 }
 function fit(){
   const r=svg().getBoundingClientRect(), asp=(r.height/(r.width||1))||.6, v=cur().it.filter(i=>!i.hd);
-  if(!v.length) vb={x:-40,y:-40,w:W+80,h:(W+80)*asp};
+  if(!v.length||P.mw){ const b=v.map(bb).concat([[0,0,MW(),MH()]]),x0=Math.min(...b.map(k=>k[0])),y0=Math.min(...b.map(k=>k[1])),x1=Math.max(...b.map(k=>k[2])),y1=Math.max(...b.map(k=>k[3])),w=Math.max(x1-x0+80,(y1-y0+80)/asp); vb={x:(x0+x1)/2-w/2,y:(y0+y1)/2-w*asp/2,w,h:w*asp}; }
   else{ const b=v.map(bb),x0=Math.min(...b.map(k=>k[0]))-80,x1=Math.max(...b.map(k=>k[2]))+80,y0=Math.min(...b.map(k=>k[1]))-80,y1=Math.max(...b.map(k=>k[3]))+80,w=Math.max(x1-x0,(y1-y0)/asp,300); vb={x:(x0+x1)/2-w/2,y:(y0+y1)/2-w*asp/2,w,h:w*asp}; }
   render();
 }
@@ -2455,7 +2473,7 @@ function autosave(){ clearTimeout(saveT); saveT=setTimeout(()=>{try{localStorage
 const hpush=()=>{und.push(JSON.stringify(core())); if(und.length>80) und.shift(); red=[];};
 function soft(){ dirty=true; autosave(); render(); status(); }
 function touch(){ dirty=true; autosave(); render(); panels(); status(); }
-function apply(c){ P.proj=c.proj; P.scale=c.scale; P.unit=c.unit||'m'; P.sh=c.sh; P.cur=Math.min(c.cur,c.sh.length-1); S=[]; chain=null; q('#pdName').value=P.proj||''; touch(); }
+function apply(c){ P.proj=c.proj; P.scale=c.scale; P.unit=c.unit||'m'; P.mw=c.mw; P.mh=c.mh; P.sh=c.sh; P.cur=Math.min(c.cur,c.sh.length-1); S=[]; chain=null; q('#pdName').value=P.proj||''; touch(); }
 function undo(){ if(!und.length) return; red.push(JSON.stringify(core())); apply(JSON.parse(und.pop())); }
 function redo(){ if(!red.length) return; und.push(JSON.stringify(core())); apply(JSON.parse(red.pop())); }
 /* Checks a plan before it is shown. Also converts sheets saved in the other
@@ -2477,11 +2495,11 @@ function normPlan(d){
     return {title:String(s.title||'PLAN '+(n+1)).replace(/^CCTV LAYOUT PLAN - /i,''),no:s.no||'CCTV-0'+(n+1),it};
   });
   const proj=d.proj||String((d.info&&d.info.project)||'').replace(/^CCTV INSTALLATION - /i,'');
-  return {proj,scale:d.scale,unit:d.unit,sh,converted};
+  return {proj,scale:d.scale,unit:d.unit,mw:d.mw,mh:d.mh,sh,converted};
 }
 function load(raw,meta,mark){
   const d=normPlan(raw);
-  P={proj:d.proj||'',scale:d.scale||5,unit:UN[d.unit]?d.unit:'m',cur:0,sh:(d.sh&&d.sh.length?d.sh:[mkSheet(0)]),cloud:meta||null};
+  P={proj:d.proj||'',scale:d.scale||5,unit:UN[d.unit]?d.unit:'m',mw:d.mw,mh:d.mh,cur:0,sh:(d.sh&&d.sh.length?d.sh:[mkSheet(0)]),cloud:meta||null};
   S=[]; und=[]; red=[]; chain=null; dirty=!!mark||d.converted; q('#pdName').value=P.proj; panels(); fit(); status();
   if(d.converted) msg('Plan converted to this editor — check it, then press Save');
 }
@@ -2506,7 +2524,7 @@ function down(e){
     if(parts){ und.push(before); red=[]; S=parts; touch(); } else msg('Click inside a building, not too close to its side'); return; }
   if(tool=='k'){ hpush(); const dr=newDoor(p.x,p.y,opt.d); if(!snapDoor(dr,it,Math.max(25,14*pxw()))){ dr.x=pt[0]; dr.y=pt[1]; } it.push(dr); S=[dr]; touch(); return; }
   if(['w','g','d','r','m','rd'].includes(tool)||(tool=='rv'&&opt.v=='free')){
-    if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; if(tool=='rd') Object.assign(chain,{w:Math.round(lim(opt.w/mpu(),4,600,60)),l:'',cl:true}); if(tool=='rv') Object.assign(chain,{sh:'free',l:''}); it.push(chain); }
+    if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; if(tool=='rd') Object.assign(chain,{w:Math.round(lim(opt.w/mpu(),1,6000,60)),l:'',cl:true}); if(tool=='rv') Object.assign(chain,{sh:'free',l:''}); it.push(chain); }
     else{ const l=chain.pts[chain.pts.length-1], n2=ortho(l,pt,e.shiftKey); if(n2[0]==l[0]&&n2[1]==l[1]) return; chain.pts.push(n2); if(tool=='m') finish(); }
     render();
   } else if(tool=='rv'){ hpush(); const b={t:'rv',sh:opt.v,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:'',dim:true}; it.push(b); S=[b]; drag={k:'box',b}; }
@@ -2578,7 +2596,7 @@ function props(){
     if(i.pts) h+='<div class="pd-n">Free shape · '+i.pts.length+' corners<br>Perimeter '+fmt(plen(i.pts.concat([i.pts[0]])))+'</div>';
     else{ const b=bb(i); h+=fld('Shape',sel('sh',i.sh||'round',Object.entries(RES).filter(o=>o[0]!='free')))+(i.sh=='circle'?lenF('Diameter','bw',(b[2]-b[0])*mpu()):lenF('Width','bw',(b[2]-b[0])*mpu())+lenF('Length','bh',(b[3]-b[1])*mpu())); }
     h+='<div class="pd-n">Area '+fmtArea(resArea(i))+'</div><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show size on plan</label>'; }
-  if(i.t=='rd') h+=fld('Road name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Main road">')+lenF('Width','rw',lim(i.w,4,600,60)*mpu())+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div><label class="pd-ck"><input type="checkbox" data-f="cl"'+(i.cl!==false?' checked':'')+'> Centre line</label><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show length and width on plan</label>';
+  if(i.t=='rd') h+=fld('Road name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Main road">')+lenF('Width','rw',lim(i.w,1,6000,60)*mpu())+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div><label class="pd-ck"><input type="checkbox" data-f="cl"'+(i.cl!==false?' checked':'')+'> Centre line</label><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show length and width on plan</label>';
   if(i.x1!=null&&i.t!='rv') h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
   if(i.pts&&!ground(i)){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+(i.t=='m'?fld('Unit',sel('u',i.u||'',[['','Same as plan']].concat(Object.keys(UN).map(x=>[x,UN[x][3]])))):'')+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts),i.u)+'</div>'; }
   if(i.x1!=null&&i.t!='rv') h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
@@ -2597,6 +2615,8 @@ function panels(){
     +fld('Sheet title','<input data-sf="title" value="'+E(c.title)+'">')+fld('Drawing no.','<input data-sf="no" value="'+E(c.no)+'">')+fld('Scale ('+un()[0]+' per grid sq.)','<input type="number" step="any" min="0" data-pf="scale" value="'+toU(+P.scale||5)+'">')
     +'<div class="pd-r"><button data-a="dupsh">Duplicate sheet</button><button data-a="delsh">Delete sheet</button></div>');
   if(tool=='r') h+=sec('Wire type',sel('ok',opt.k,Object.keys(WK).map(x=>[x,WK[x][0]])));
+  h+=sec('Map size',fld('Width ('+un()[0]+')','<input type="number" step="any" min="0" id="pdMW" value="'+toU(MW()*mpu())+'">')+fld('Height ('+un()[0]+')','<input type="number" step="any" min="0" id="pdMH" value="'+toU(MH()*mpu())+'">')
+    +'<div class="pd-r"><button data-a="mapsize" class="pri">Apply map size</button></div><div class="pd-n">1 grid square = '+fmt(+P.scale||5)+'</div>');
   if(tool=='rv') h+=sec('Reservoir shape',sel('ov',opt.v,Object.entries(RES))+'<div class="pd-n">'+(opt.v=='free'?'Click each corner, then double-click or press Enter.':'Drag on the plan to draw it.')+'</div>');
   if(tool=='rd') h+=sec('New road',lenF('Width','ow',opt.w)+'<div class="pd-n">Click along the route, then double-click or press Enter. Hold Shift for a straight run.</div>');
   if(tool=='s') h+=sec('Split direction',sel('os',opt.s,SPLITS)+'<div class="pd-n">Click inside a building where the dividing wall should go.</div>');
@@ -2632,8 +2652,10 @@ function sheetPdf(d,s,idx,total){
   /* drawing area */
   const AX=40, AY=42, AW=740, AH=PH-AY-120, it=s.it, pts=[];
   it.forEach(i=>{(i.pts||[]).forEach(p=>pts.push(p)); if(i.t=='rd'){const b=bb(i); pts.push([b[0],b[1]],[b[2],b[3]]);} if(i.x1!=null) pts.push([i.x1,i.y1],[i.x2,i.y2]); if(i.x!=null) pts.push([i.x,i.y]);});
+  if(P.mw) pts.push([0,0],[MW(),MH()]);
   d.setDrawColor(229,231,235); d.setLineWidth(.3); for(let x=AX;x<=AX+AW;x+=40) d.line(x,AY,x,AY+AH); for(let y=AY;y<=AY+AH;y+=40) d.line(AX,y,AX+AW,y);
   d.setDrawColor(...grey); d.setLineWidth(.6); d.rect(AX,AY,AW,AH);
+  if(P.mw){ d.setTextColor(...grey); d.setFont('helvetica','normal'); d.setFontSize(8); d.text('Map size: '+fmt(MW()*mpu())+' x '+fmt(MH()*mpu()),AX+4,AY+AH-5); }
   if(pts.length){
     const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]), x0=Math.min(...xs)-40, x1=Math.max(...xs)+40, y0=Math.min(...ys)-40, y1=Math.max(...ys)+40;
     const k=Math.min(AW/(x1-x0),AH/(y1-y0)), ox=AX+(AW-(x1-x0)*k)/2, oy=AY+(AH-(y1-y0)*k)/2, T=(x,y)=>[ox+(x-x0)*k,oy+(y-y0)*k];
@@ -2789,7 +2811,11 @@ function build(){
     if(b&&b.dataset.split&&S[0]){ const parts=splitBox(S[0],b.dataset.split[0],+b.dataset.split[1]); if(!parts){ msg('This building is too small for that many parts'); return; } hpush(); const it=cur().it; it.splice(it.indexOf(S[0]),1,...parts); S=parts; touch(); return; }
     if(b&&b.dataset.flip&&S[0]){ hpush(); S[0][b.dataset.flip]=S[0][b.dataset.flip]<0?1:-1; touch(); return; }
     if(b&&b.dataset.a){ const k=b.dataset.a;
-      if(k=='del') del(); else if(k=='dup'){copy(); paste();} else if(k=='front'||k=='back') order(k);
+      if(k=='mapsize'){ const w=fromU(+q('#pdMW').value), h=fromU(+q('#pdMH').value);
+        if(!(w>0&&h>0)){ msg('Enter a width and height above zero'); return; }
+        if(Math.max(w,h)/Math.min(w,h)>20){ msg('One side can be at most 20 times the other'); return; }
+        finish(); hpush(); setMapSize(w,h); S=[]; touch(); fit(); }
+      else if(k=='del') del(); else if(k=='dup'){copy(); paste();} else if(k=='front'||k=='back') order(k);
       else if(k=='addsh'){hpush(); P.sh.push(mkSheet(P.sh.length)); P.cur=P.sh.length-1; S=[]; touch(); fit();}
       else if(k=='dupsh'){hpush(); const s=JSON.parse(JSON.stringify(cur())); s.title+=' (copy)'; P.sh.splice(P.cur+1,0,s); P.cur++; S=[]; touch(); fit();}
       else if(k=='delsh'&&P.sh.length>1&&confirm('Delete this sheet?')){hpush(); P.sh.splice(P.cur,1); P.cur=Math.max(0,P.cur-1); S=[]; touch(); fit();}
