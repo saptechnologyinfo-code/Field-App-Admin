@@ -1344,12 +1344,63 @@ function soScript(src){
   });
 }
 
+/* Sinhala (and Tamil etc.) in PDFs. jsPDF's built-in fonts only cover Latin letters and cannot join
+   Sinhala vowel signs, so such text is drawn by the browser and placed in the PDF as a sharp picture.
+   Call once on each new document (unit must be 'pt'). Latin text stays normal PDF text. */
+function pdfUnicode(d){
+  const foreign = t => /[^\u0000-\u00ff\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u20ac\u2122]/.test(String(t));
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d'), PX = 4;
+  const font = size => { const st = d.getFont().fontStyle; return (st.includes('italic') ? 'italic ' : '') + (st.includes('bold') ? 'bold ' : '') + size + 'px Arial, "Nirmala UI", "Iskoola Pota", "Noto Sans Sinhala", sans-serif'; };
+  const width = (t, size) => { cx.font = font(100); return cx.measureText(String(t)).width * size / 100; };
+  const text = d.text.bind(d), unitWidth = d.getStringUnitWidth.bind(d), textWidth = d.getTextWidth.bind(d), split = d.splitTextToSize.bind(d);
+  // whole letters with their vowel signs, so a line never breaks inside one
+  const letters = t => window.Intl && Intl.Segmenter ? Array.from(new Intl.Segmenter('si').segment(t), x => x.segment) : t.match(/\P{M}\p{M}*/gu) || [];
+  d.getStringUnitWidth = (t, o) => foreign(t) ? width(t, 1) : unitWidth(t, o);
+  d.getTextWidth = t => foreign(t) ? width(t, d.getFontSize()) : textWidth(t);
+  d.splitTextToSize = (t, max, o) => {
+    const all = [].concat(t).join('\n');
+    if(!foreign(all)) return split(t, max, o);
+    const size = (o && o.fontSize) || d.getFontSize(), out = [];
+    all.split(/\r?\n/).forEach(para => {
+      let line = '';
+      para.split(' ').forEach(word => {
+        const next = line ? line + ' ' + word : word;
+        if(width(next, size) <= max){ line = next; return; }
+        if(line) out.push(line);
+        line = '';
+        letters(word).forEach(ch => { if(line && width(line + ch, size) > max){ out.push(line); line = ''; } line += ch; });
+      });
+      out.push(line);
+    });
+    return out;
+  };
+  function picture(t, x, y, o){
+    if(o.renderingMode === 'stroke') return; // outline pass behind a label: not needed for a picture
+    const size = d.getFontSize() * PX;
+    cx.font = font(size);
+    const w = cx.measureText(t).width, left = o.align === 'center' ? -w / 2 : o.align === 'right' ? -w : 0;
+    const turn = -(o.angle || 0) * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn);
+    const box = [[left - 4, -size * 1.2], [left + w + 4, -size * 1.2], [left + w + 4, size * .6], [left - 4, size * .6]].map(p => [p[0] * c - p[1] * s, p[0] * s + p[1] * c]);
+    const x0 = Math.floor(Math.min(...box.map(p => p[0]))), y0 = Math.floor(Math.min(...box.map(p => p[1])));
+    cv.width = Math.ceil(Math.max(...box.map(p => p[0]))) - x0; cv.height = Math.ceil(Math.max(...box.map(p => p[1]))) - y0;
+    cx.translate(-x0, -y0); cx.rotate(turn); cx.font = font(size); cx.fillStyle = d.getTextColor(); cx.fillText(t, left, 0);
+    d.addImage(cv.toDataURL('image/png'), 'PNG', x + x0 / PX, y + y0 / PX, cv.width / PX, cv.height / PX, undefined, 'FAST');
+  }
+  d.text = (t, x, y, o, ...more) => {
+    const lines = [].concat(t);
+    if(!lines.some(foreign)){ text(t, x, y, o, ...more); return d; }
+    lines.forEach((l, n) => picture(String(l), x, y + n * d.getFontSize() * d.getLineHeightFactor(), o || {}));
+    return d;
+  };
+  return d;
+}
+
 /* Job summary PDF (A4). The server leaves out salary and prices for technicians. */
 async function soJobPdf(actorId, jobId){
   const d = await gsRun('getJobSummary', actorId, jobId);
   if(!(window.jspdf && window.jspdf.jsPDF)) await soScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
   if(!window.jspdf.jsPDF.API.autoTable) await soScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js');
-  const doc = new window.jspdf.jsPDF({ unit:'pt', format:'a4' }), j = d.job, t = d.totals, A = d.is_admin;
+  const doc = pdfUnicode(new window.jspdf.jsPDF({ unit:'pt', format:'a4' })), j = d.job, t = d.totals, A = d.is_admin;
   const money = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
   const when = s => s ? new Date(s).toLocaleString('en-GB', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '—';
   doc.setFillColor(31,42,68); doc.rect(0,0,595,62,'F'); doc.setTextColor(255);
@@ -2825,8 +2876,8 @@ function loadJs(src){return new Promise((ok,no)=>{ if(document.querySelector('sc
 async function pdf(){
   msg('Preparing PDF…');
   try{ await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-    const d=new window.jspdf.jsPDF({unit:'pt',format:'a3',orientation:'landscape'}); P.sh.forEach((s,i)=>{ if(i) d.addPage(); sheetPdf(d,s,i,P.sh.length); });
-    d.save('CCTV_Plans_'+((P.proj||'Project').replace(/[^A-Za-z0-9]+/g,'_'))+'.pdf'); msg('PDF downloaded'); }
+    const d=pdfUnicode(new window.jspdf.jsPDF({unit:'pt',format:'a3',orientation:'landscape'})); P.sh.forEach((s,i)=>{ if(i) d.addPage(); sheetPdf(d,s,i,P.sh.length); });
+    d.save('CCTV_Plans_'+((P.proj||'Project').replace(/[^\p{L}\p{M}\p{N}\u200d]+/gu,'_'))+'.pdf'); msg('PDF downloaded'); }
   catch(e){ msg(''); alert(e.message||'Could not create the PDF.'); }
 }
 
