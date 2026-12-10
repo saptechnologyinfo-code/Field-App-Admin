@@ -2215,6 +2215,40 @@ const UN={cm:['cm',100,0,'Centimetres (cm)'],m:['m',1,1,'Metres (m)'],km:['km',.
 const un=u=>UN[u]||UN[P.unit]||UN.m;
 const fmt=(m,u)=>{const x=un(u);return (m*x[1]).toFixed(x[2])+' '+x[0];};
 const toU=(m,u)=>+(m*un(u)[1]).toFixed(un(u)[2]+1), fromU=v=>v/un()[1];
+/* measure lines show up to one extra decimal, so a typed distance reads back as typed */
+const mVal=(m,u)=>+(m*un(u)[1]).toFixed(un(u)[2]+1), mText=(m,u)=>mVal(m,u)+' '+un(u)[0];
+/* stretches or shrinks a measure line to a real length: the start point and direction stay */
+function setMeasure(i,m){ const a=i.pts[0], b=i.pts[1], l=Math.hypot(b[0]-a[0],b[1]-a[1]); if(!l||!(m>0)) return false; const k=m/mpu()/l; i.pts[1]=[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k]; return true; }
+/* ---------- measure text position ----------
+   tp: not set = automatic (the side clear of walls), 'a' above / left, 'b' below / right, 'on' on the line. dx / dy = extra offset from dragging. */
+const TPOS=[['','Automatic (away from walls)'],['a','Above / left of line'],['b','Below / right of line'],['on','On the line']];
+/* which side of the measure line has more room, judged from walls, glass, boundaries and boxes */
+function clearSide(i,items){
+  const segs=[]; items.forEach(o=>{ if(o.hd) return;
+    if(o.pts&&['w','g','d'].includes(o.t)) for(let j=1;j<o.pts.length;j++) segs.push([o.pts[j-1],o.pts[j]]);
+    else if(o.x1!=null&&o.t!='rv'){ const A=[o.x1,o.y1],B=[o.x2,o.y1],C=[o.x2,o.y2],D=[o.x1,o.y2]; segs.push([A,B],[B,C],[C,D],[D,A]); } });
+  const f=15*zs(i), half=mText(plen(i.pts),i.u).length*f*.3;
+  const room=side=>{ const c=mLabel({...i,tp:side,dx:0,dy:0},i.pts,f*.75,1), rad=c.a*Math.PI/180;
+    return Math.min(1e9,...[-1,0,1].flatMap(m=>segs.map(g=>dS({x:c.x+m*half*Math.cos(rad),y:c.y+m*half*Math.sin(rad)},g[0],g[1])))); };
+  return room('b')>room('a')?'b':'a';
+}
+const placed=(i,items)=>i.tp?i:{...i,tp:clearSide(i,items)};
+/* centre and angle of a label; q = line end points, gap = distance from line, k = drawing units to output units */
+function mLabel(i,q,gap,k){
+  let an=Math.atan2(q[1][1]-q[0][1],q[1][0]-q[0][0])*180/Math.PI; if(an>=90) an-=180; if(an<-90) an+=180;
+  const rad=an*Math.PI/180, o=i.tp=='on'?0:(i.tp=='b'?-gap:gap);
+  return {a:an,x:(q[0][0]+q[1][0])/2+Math.sin(rad)*o+(+i.dx||0)*k,y:(q[0][1]+q[1][1])/2-Math.cos(rad)*o+(+i.dy||0)*k};
+}
+function mLabelSvg(i){
+  if(!i.pts||i.pts.length<2) return '';
+  const f=15*zs(i), c=mLabel(placed(i,cur().it),i.pts,f*.75,1);
+  return '<text transform="translate('+c.x+' '+c.y+') rotate('+c.a+')" y="'+f*.35+'" text-anchor="middle" font-size="'+f+'" font-weight="700" fill="#1f6feb" stroke="#fff" stroke-width="'+f*.28+'" stroke-linejoin="round" paint-order="stroke" font-family="Arial" style="cursor:move">'+mText(plen(i.pts),i.u)+'</text>';
+}
+function onLabel(i,p){
+  if(i.t!='m'||!i.pts||i.pts.length<2) return false;
+  const f=15*zs(i), c=mLabel(placed(i,cur().it),i.pts,f*.75,1), rad=c.a*Math.PI/180, x=p.x-c.x, y=p.y-c.y;
+  return Math.abs(x*Math.cos(rad)+y*Math.sin(rad))<=mText(plen(i.pts),i.u).length*f*.3+3 && Math.abs(y*Math.cos(rad)-x*Math.sin(rad))<=f*.65;
+}
 const fmtArea=m2=>{const x=un();return (m2*x[1]*x[1]).toFixed(x[0]=='km'?5:x[0]=='cm'?0:1)+' '+x[0]+'²';};
 /* ---------- map size ----------
    P.mw / P.mh = map size in drawing units (not set = the original 1200 x 800 sheet). */
@@ -2231,6 +2265,7 @@ function setMapSize(w,h){
     if(i.pts) i.pts=i.pts.map(p=>[R(p[0]),R(p[1])]);
     else if(i.x1!=null){ i.x1=R(i.x1); i.y1=R(i.y1); i.x2=R(i.x2); i.y2=R(i.y2); }
     else { i.x=R(i.x); i.y=R(i.y); }
+    if(i.dx!=null){ i.dx=R(i.dx); i.dy=R(i.dy); }
   }));
   P.scale=step; P.mw=Math.round(w/step*500)/10; P.mh=Math.round(h/step*500)/10;
 }
@@ -2430,7 +2465,6 @@ function itemSvg(i,n){
   if(i.pts){ const pp=ppts(i.pts);
     let s='<polyline points="'+pp+'" fill="none" '+st+'/>';
     if(i.t=='g') s+='<polyline points="'+pp+'" fill="none" stroke="#fff" stroke-width="1.6"/>';
-    if(i.t=='m'&&i.pts.length>1) s+='<text x="'+((i.pts[0][0]+i.pts[1][0])/2)+'" y="'+((i.pts[0][1]+i.pts[1][1])/2-6)+'" text-anchor="middle" font-size="15" font-weight="700" fill="#1f6feb" font-family="Arial">'+fmt(plen(i.pts),i.u)+'</text>';
     return s; }
   if(i.x1!=null){ const b=bb(i),w=b[2]-b[0],h=b[3]-b[1];
     return '<rect x="'+b[0]+'" y="'+b[1]+'" width="'+w+'" height="'+h+'" '+(i.t=='b'?'fill="#eef0f4" stroke="#000" stroke-width="4"':'fill="none" stroke="#6b7280" stroke-width="2.5" stroke-dasharray="12 8"')+'/>'+(i.l?'<text x="'+(b[0]+w/2)+'" y="'+(b[1]+h/2+5)+'" text-anchor="middle" font-size="16" font-weight="700" fill="#1f2a44" font-family="Arial">'+E(i.l)+'</text>':''); }
@@ -2450,6 +2484,7 @@ function render(){
   const vis=drawOrder(cur().it).filter(i=>!i.hd), roads=vis.filter(i=>i.t=='rd'); let roadsDone=false;
   const drawRoads=()=>{ if(!roadsDone){ roadsDone=true; [0,1,2].forEach(l=>roads.forEach(i=>s+=roadSvg(i,l))); } };
   vis.forEach(i=>{ if(i.t=='rv'){ s+=itemSvg(i,n); return; } drawRoads(); if(i.t=='rd') return; if(i.t=='c') n++; s+=itemSvg(i,n); });
+  vis.forEach(i=>{ if(i.t=='m') s+=mLabelSvg(i); });
   S.forEach(i=>{ if(i.hd) return; const b=bb(i),pad=6*px; s+='<rect x="'+(b[0]-pad)+'" y="'+(b[1]-pad)+'" width="'+(b[2]-b[0]+2*pad)+'" height="'+(b[3]-b[1]+2*pad)+'" fill="none" stroke="#1f6feb" stroke-width="'+px*1.2+'" stroke-dasharray="'+4*px+' '+3*px+'"/>'; });
   const hs=handles();
   hs.filter(h=>h.k=='dir'||h.k=='rad').forEach(h=>s+='<line x1="'+S[0].x+'" y1="'+S[0].y+'" x2="'+h.x+'" y2="'+h.y+'" stroke="#1f6feb" stroke-width="'+px+'"/>');
@@ -2514,6 +2549,8 @@ function down(e){
   if(tool=='sel'){
     const h=handles().map(h=>({h,d:Math.hypot(h.x-p.x,h.y-p.y)})).filter(o=>o.d<9*pxw()).sort((a,b)=>a.d-b.d).map(o=>o.h)[0];
     if(h){ hpush(); drag={k:'h',h}; return; }
+    const lab=!e.shiftKey&&cur().it.slice().reverse().find(i=>!i.hd&&!i.lk&&onLabel(i,p));
+    if(lab){ S=[lab]; drag={k:'lbl',i:lab,st:p,dx:+lab.dx||0,dy:+lab.dy||0,moved:false}; panels(); render(); return; }
     const it=hit(p);
     if(it){ if(e.shiftKey) S=S.includes(it)?S.filter(x=>x!=it):S.concat(it); else if(!S.includes(it)) S=[it]; drag={k:'mv',st:p,orig:S.map(x=>JSON.stringify(x)),moved:false}; }
     else{ if(!e.shiftKey) S=[]; drag={k:'mq',a:p,b:p,add:e.shiftKey}; }
@@ -2525,7 +2562,7 @@ function down(e){
   if(tool=='k'){ hpush(); const dr=newDoor(p.x,p.y,opt.d); if(!snapDoor(dr,it,Math.max(25,14*pxw()))){ dr.x=pt[0]; dr.y=pt[1]; } it.push(dr); S=[dr]; touch(); return; }
   if(['w','g','d','r','m','rd'].includes(tool)||(tool=='rv'&&opt.v=='free')){
     if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; if(tool=='rd') Object.assign(chain,{w:Math.round(lim(opt.w/mpu(),1,6000,60)),l:'',cl:true}); if(tool=='rv') Object.assign(chain,{sh:'free',l:''}); it.push(chain); }
-    else{ const l=chain.pts[chain.pts.length-1], n2=ortho(l,pt,e.shiftKey); if(n2[0]==l[0]&&n2[1]==l[1]) return; chain.pts.push(n2); if(tool=='m') finish(); }
+    else{ const l=chain.pts[chain.pts.length-1], n2=ortho(l,pt,e.shiftKey); if(n2[0]==l[0]&&n2[1]==l[1]) return; chain.pts.push(n2); if(tool=='m'){ finish(); setTimeout(()=>{ const f=q('#pdSide [data-ml]'); if(f){ f.focus(); f.select(); } },50); } }
     render();
   } else if(tool=='rv'){ hpush(); const b={t:'rv',sh:opt.v,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:'',dim:true}; it.push(b); S=[b]; drag={k:'box',b}; }
   else if(tool=='b'||tool=='o'){ hpush(); const b={t:tool,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:''}; it.push(b); S=[b]; drag={k:'box',b}; }
@@ -2540,6 +2577,7 @@ function move(e){
   else if(d.k=='mv'){ let dx=p.x-d.st.x, dy=p.y-d.st.y; if(!d.moved){ if(Math.hypot(dx,dy)<3*pxw()) return; d.moved=true; hpush(); }
     if(snapOn){dx=Math.round(dx/G)*G; dy=Math.round(dy/G)*G;} S.forEach((it,k)=>Object.assign(it,shifted(JSON.parse(d.orig[k]),dx,dy))); render(); }
   else if(d.k=='mq'){ d.b=p; render(); }
+  else if(d.k=='lbl'){ const mx=p.x-d.st.x, my=p.y-d.st.y; if(!d.moved){ if(Math.hypot(mx,my)<3*pxw()) return; d.moved=true; hpush(); } d.i.dx=d.dx+mx; d.i.dy=d.dy+my; render(); }
   else if(d.k=='box'){ const g=sp(p); d.b.x2=g[0]; d.b.y2=g[1]; if(d.b.sh=='circle') squareUp(d.b); render(); }
   else if(d.k=='rotc'){ const c=d.c; if(Math.hypot(p.x-c.x,p.y-c.y)>12*pxw()){ let a=Math.atan2(p.y-c.y,p.x-c.x)*180/Math.PI; if(e.shiftKey) a=Math.round(a/15)*15; c.a=Math.round((a+360)%360); render(); } }
   else if(d.k=='h'){ const it=S[0],h=d.h,g=gs(p);
@@ -2556,7 +2594,7 @@ function up(){
   if(d.k=='mq'){ const a=d.a,b=d.b; if(Math.hypot(a.x-b.x,a.y-b.y)>4*pxw()){ const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);
       const f=cur().it.filter(i=>{ if(i.hd||i.lk) return false; const k=bb(i); return k[0]<x1&&k[2]>x0&&k[1]<y1&&k[3]>y0; }); S=d.add?[...new Set(S.concat(f))]:f; } panels(); render(); return; }
   if(d.k=='box'){ const b=d.b; if(b.x1==b.x2||b.y1==b.y2){ const it=cur().it; it.splice(it.indexOf(b),1); S=[]; } touch(); return; }
-  if(d.k=='mv'&&!d.moved){ panels(); return; }
+  if((d.k=='mv'||d.k=='lbl')&&!d.moved){ panels(); return; }
   if(d.k=='mv'&&S.length==1&&S[0].t=='door') snapDoor(S[0],cur().it,Math.max(15,10*pxw()));
   touch();
 }
@@ -2598,7 +2636,7 @@ function props(){
     h+='<div class="pd-n">Area '+fmtArea(resArea(i))+'</div><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show size on plan</label>'; }
   if(i.t=='rd') h+=fld('Road name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Main road">')+lenF('Width','rw',lim(i.w,1,6000,60)*mpu())+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div><label class="pd-ck"><input type="checkbox" data-f="cl"'+(i.cl!==false?' checked':'')+'> Centre line</label><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show length and width on plan</label>';
   if(i.x1!=null&&i.t!='rv') h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
-  if(i.pts&&!ground(i)){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+(i.t=='m'?fld('Unit',sel('u',i.u||'',[['','Same as plan']].concat(Object.keys(UN).map(x=>[x,UN[x][3]])))):'')+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts),i.u)+'</div>'; }
+  if(i.pts&&!ground(i)){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+(i.t=='m'?fld('Distance ('+un(i.u)[0]+')','<input type="number" step="any" min="0" data-ml="1" value="'+mVal(plen(i.pts),i.u)+'">')+'<div class="pd-n">Type the real distance and press Enter.</div>'+fld('Text position',sel('tp',i.tp||'',TPOS))+'<div class="pd-n">Or drag the number anywhere on the plan.</div><div class="pd-r"><button data-a="lblreset">Reset text position</button></div>'+fld('Unit',sel('u',i.u||'',[['','Same as plan']].concat(Object.keys(UN).map(x=>[x,UN[x][3]])))):'')+(i.t=='m'?'':'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div>'); }
   if(i.x1!=null&&i.t!='rv') h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
   if(i.t=='door') h+=fld('Door type',sel('k',i.k||'s',Object.entries(DOORS)))+lenF('Width','dw',doorW(i)*mpu())+fld('Angle °',num('a',i.a))+'<div class="pd-r"><button data-flip="hg">⇆ Hinge side</button><button data-flip="fl">⇅ Opening side</button></div>';
   if(i.t=='e') h+=fld('Equipment',sel('k',i.k||'sw',Object.keys(EQ).map(x=>[x,EQ[x][1]])));
@@ -2697,7 +2735,6 @@ function sheetPdf(d,s,idx,total){
         else if(i.t=='m'){d.setDrawColor(...blue); d.setLineWidth(.8*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
         else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([6,4]); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); dash([]);}
       }
-      if(i.t=='m'&&q.length>1){d.setTextColor(...blue); d.setFont('helvetica','bold'); d.setFontSize(8); d.text(fmt(plen(i.pts),i.u),(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2-3,{align:'center'});}
       });
     it.forEach(i=>{ if(i.t!='door') return; const sh=doorShape(i), M=a=>a.map(p=>T(p[0],p[1]));
       d.setFillColor(255,255,255); poly(M(sh.gap),'F'); d.setDrawColor(...navy); d.setLineWidth(1);
@@ -2716,6 +2753,13 @@ function sheetPdf(d,s,idx,total){
       d.restoreGraphicsState();
       d.setFillColor(...red); d.setDrawColor(255,255,255); d.setLineWidth(1); d.circle(c[0],c[1],7.5*z,'FD');
       d.setTextColor(255); d.setFont('helvetica','bold'); d.setFontSize((n>9?7:8)*z); d.text(String(n),c[0],c[1]+2.6*z,{align:'center'});
+    });
+    it.forEach(i=>{ if(i.t!='m'||i.pts.length<2) return;
+      const f=8*zs(i), c=mLabel(placed(i,it),i.pts.map(p=>T(p[0],p[1])),f*.75,k), rad=c.a*Math.PI/180, t=mText(plen(i.pts),i.u);
+      d.setFont('helvetica','bold'); d.setFontSize(f);
+      const half=d.getTextWidth(t)/2, x=c.x-half*Math.cos(rad)-f*.35*Math.sin(rad), y=c.y-half*Math.sin(rad)+f*.35*Math.cos(rad);
+      d.setDrawColor(255,255,255); d.setLineWidth(f*.28); d.setLineJoin('round'); d.text(t,x,y,{angle:-c.a,renderingMode:'stroke'});
+      d.setTextColor(...blue); d.text(t,x,y,{angle:-c.a,renderingMode:'fill'}); d.setLineJoin('miter');
     });
   }
   /* right panel: legend + schedule */
@@ -2790,13 +2834,15 @@ function build(){
       if(ds.len=='rg') i.rg=v; else if(ds.len=='dw'||ds.len=='rw') i.w=v;
       else { const b=bb(i); i.x1=b[0]; i.y1=b[1]; i.x2=b[2]; i.y2=b[3]; if(ds.len=='bw'){ i.x2=b[0]+v; if(i.sh=='circle') i.y2=b[1]+v; } else i.y2=b[1]+v; }
       soft(); }
-    else if(ds.f&&!['ok','oe','os','od','ov'].includes(ds.f)&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); if(ds.f=='sh'&&t.value=='circle') squareUp(S[0]); soft(); }
+    else if(ds.f&&!['ok','oe','os','od','ov'].includes(ds.f)&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); if(ds.f=='sh'&&t.value=='circle') squareUp(S[0]); if(ds.f=='tp'){ delete S[0].dx; delete S[0].dy; } soft(); }
     else if(ds.sf){ cur()[ds.sf]=t.value; soft(); }
     else if(ds.pf){ const m=fromU(+t.value); if(m>0){ P.scale=m; soft(); } }
     else if(ds.cd!=null){ cams()[+ds.cd].d=t.value; soft(); }
   });
+  side.addEventListener('keydown',e=>{ if(e.key=='Enter'&&e.target.dataset.ml) e.target.blur(); });
   side.addEventListener('change',e=>{
     const t=e.target,ds=t.dataset;
+    if(ds.ml){ const i=S[0]; if(!i||i.lk) return; const before=JSON.stringify(core()); if(setMeasure(i,+t.value/un(i.u)[1])){ und.push(before); red=[]; touch(); } else msg('Enter a distance above zero'); return; }
     if(ds.f=='t'&&S[0]&&S[0].x1!=null){} 
     if(t.id==undefined&&t.tagName=='SELECT'&&t.dataset.f=='ok'){}
     if(['ok','oe','os','od','ov'].includes(ds.f)){ opt[ds.f[1]]=t.value; if(ds.f=='ov'){ finish(); panels(); } return; }
@@ -2815,6 +2861,7 @@ function build(){
         if(!(w>0&&h>0)){ msg('Enter a width and height above zero'); return; }
         if(Math.max(w,h)/Math.min(w,h)>20){ msg('One side can be at most 20 times the other'); return; }
         finish(); hpush(); setMapSize(w,h); S=[]; touch(); fit(); }
+      else if(k=='lblreset'){ hpush(); delete S[0].dx; delete S[0].dy; delete S[0].tp; touch(); }
       else if(k=='del') del(); else if(k=='dup'){copy(); paste();} else if(k=='front'||k=='back') order(k);
       else if(k=='addsh'){hpush(); P.sh.push(mkSheet(P.sh.length)); P.cur=P.sh.length-1; S=[]; touch(); fit();}
       else if(k=='dupsh'){hpush(); const s=JSON.parse(JSON.stringify(cur())); s.title+=' (copy)'; P.sh.splice(P.cur+1,0,s); P.cur++; S=[]; touch(); fit();}
