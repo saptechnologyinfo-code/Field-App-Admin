@@ -2203,12 +2203,73 @@ const W=1200, G=10, KEY='pd_draft_v1';
 const WK={c:['CCTV cable','#d62828','12 8'],f:['Fiber optic','#7c3aed','2 6'],p:['Power cable','#111827','16 6 3 6'],l:['LAN / UTP','#1e8e5a','10 6']};
 const WP={c:[[214,40,40],[6,4]],f:[[124,58,237],[1,4]],p:[[17,24,39],[8,3,2,3]],l:[[30,142,90],[5,3]]};
 const EQ={sw:['SW','PoE switch'],jb:['JB','Junction box'],pw:['PWR','Power point'],tv:['TV','TV / monitor'],rk:['RACK','Network rack'],ups:['UPS','UPS'],ap:['AP','WiFi AP'],pl:['POLE','Pole'],dr:['DOOR','Door']};
-const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',v:'DVR/NVR',tx:'Text',m:'Measure',door:'Door',c:'Camera'};
-const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
+const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',rv:'Reservoir',rd:'Road',v:'DVR/NVR',tx:'Text',m:'Measure',door:'Door',c:'Camera'};
+const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['rv','Q','Reservoir (Q) — drag to draw','💧'],['rd','A','Road (A) — click points, double-click to finish','🛣'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
 const mkSheet=i=>({title:['GROUND FLOOR','FIRST FLOOR','SECOND FLOOR','THIRD FLOOR'][i]||'FLOOR '+(i+1),no:'CCTV-0'+(i+1),it:[]});
-let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw',s:'a',d:'s'},space=false,built=false,saveT=0,cloud=null;
-const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,cur:P.cur,sh:P.sh});
+let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw',s:'a',d:'s',v:'round',w:6},space=false,built=false,saveT=0,cloud=null;
+const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,unit:P.unit,cur:P.cur,sh:P.sh});
 const mpu=()=>(+P.scale||5)/50, plen=p=>{let t=0;for(let j=1;j<p.length;j++)t+=Math.hypot(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1]);return t*mpu();};
+/* ---------- units ----------
+   P.scale is always stored as metres per grid square; the chosen unit only changes what is shown and typed. */
+const UN={cm:['cm',100,0,'Centimetres (cm)'],m:['m',1,1,'Metres (m)'],km:['km',.001,3,'Kilometres (km)'],ft:['ft',3.280839895,1,'Feet (ft)']};
+const un=u=>UN[u]||UN[P.unit]||UN.m;
+const fmt=(m,u)=>{const x=un(u);return (m*x[1]).toFixed(x[2])+' '+x[0];};
+const toU=(m,u)=>+(m*un(u)[1]).toFixed(un(u)[2]+1), fromU=v=>v/un()[1];
+const fmtArea=m2=>{const x=un();return (m2*x[1]*x[1]).toFixed(x[0]=='km'?5:x[0]=='cm'?0:1)+' '+x[0]+'²';};
+/* ---------- reservoirs & roads ---------- */
+const RES={round:'Rounded rectangle',rect:'Rectangle',circle:'Circle',oval:'Oval',hex:'Hexagon',free:'Free shape (click points)'};
+const ground=i=>i.t=='rv'||i.t=='rd';
+const roadW=i=>lim(i.w,4,600,60)*zs(i);
+const ppts=a=>a.map(p=>p.join(',')).join(' ');
+const hexPts=b=>{const w=b[2]-b[0],h=b[3]-b[1];return [[b[0]+w/4,b[1]],[b[2]-w/4,b[1]],[b[2],b[1]+h/2],[b[2]-w/4,b[3]],[b[0]+w/4,b[3]],[b[0],b[1]+h/2]];};
+const corner=b=>Math.min(b[2]-b[0],b[3]-b[1])*.22;
+function inPoly(p,q){let c=false;for(let a=0,b=q.length-1;a<q.length;b=a++) if((q[a][1]>p.y)!=(q[b][1]>p.y)&&p.x<(q[b][0]-q[a][0])*(p.y-q[a][1])/(q[b][1]-q[a][1])+q[a][0]) c=!c; return c;}
+/* distance from the pointer to a road or reservoir; 0 or less means "on it" */
+function groundDist(i,p){
+  if(i.t=='rd'){let d=1e9;for(let j=1;j<i.pts.length;j++) d=Math.min(d,dS(p,i.pts[j-1],i.pts[j])); return d-roadW(i)/2;}
+  if(i.pts){ if(inPoly(p,i.pts)) return 0; return Math.min(...i.pts.map((a,j)=>dS(p,a,i.pts[(j+1)%i.pts.length]))); }
+  const b=bb(i),rx=(b[2]-b[0])/2,ry=(b[3]-b[1])/2,cx=b[0]+rx,cy=b[1]+ry;
+  if(i.sh=='circle'||i.sh=='oval') return (Math.hypot((p.x-cx)/(rx||1),(p.y-cy)/(ry||1))-1)*Math.min(rx,ry);
+  if(i.sh=='hex'){const q=hexPts(b); return inPoly(p,q)?0:Math.min(...q.map((a,j)=>dS(p,a,q[(j+1)%6])));}
+  return Math.hypot(Math.max(b[0]-p.x,0,p.x-b[2]),Math.max(b[1]-p.y,0,p.y-b[3]));
+}
+/* real area in square metres */
+function resArea(i){
+  let a=0;
+  if(i.pts){ i.pts.forEach((p,j)=>{const q=i.pts[(j+1)%i.pts.length]; a+=p[0]*q[1]-q[0]*p[1];}); a=Math.abs(a)/2; }
+  else{ const b=bb(i),w=b[2]-b[0],h=b[3]-b[1];
+    a=i.sh=='circle'||i.sh=='oval'?Math.PI*w*h/4:i.sh=='hex'?w*h*.75:i.sh=='rect'?w*h:w*h-(4-Math.PI)*corner(b)**2; }
+  return a*mpu()*mpu();
+}
+const sizeText=i=>{const b=bb(i),w=(b[2]-b[0])*mpu(),h=(b[3]-b[1])*mpu(); return i.pts?fmtArea(resArea(i)):i.sh=='circle'?'Ø '+fmt(w):fmt(w)+' × '+fmt(h);};
+/* keeps a circle round: the dragged corner follows, the opposite corner stays */
+function squareUp(i){ const dx=i.x2-i.x1, dy=i.y2-i.y1, d=Math.max(Math.abs(dx),Math.abs(dy)); i.x2=i.x1+(dx<0?-d:d); i.y2=i.y1+(dy<0?-d:d); }
+function resSvg(i){
+  const st='fill="#bfe3f7" stroke="#1b6ca8" stroke-width="3"', b=bb(i), w=b[2]-b[0], h=b[3]-b[1], cx=b[0]+w/2, cy=b[1]+h/2;
+  let s=i.pts?'<polygon points="'+ppts(i.pts)+'" '+st+'/>':i.sh=='circle'||i.sh=='oval'?'<ellipse cx="'+cx+'" cy="'+cy+'" rx="'+w/2+'" ry="'+h/2+'" '+st+'/>':i.sh=='hex'?'<polygon points="'+ppts(hexPts(b))+'" '+st+'/>':'<rect x="'+b[0]+'" y="'+b[1]+'" width="'+w+'" height="'+h+'"'+(i.sh=='rect'?'':' rx="'+corner(b)+'"')+' '+st+'/>';
+  const t=(y,size,v)=>'<text x="'+cx+'" y="'+y+'" text-anchor="middle" font-size="'+size+'" font-weight="700" fill="#0f4c75" font-family="Arial">'+E(v)+'</text>';
+  if(i.l) s+=t(cy+(i.dim?-3:5),16,i.l);
+  if(i.dim) s+=t(cy+(i.l?15:4),13,sizeText(i));
+  return s;
+}
+/* where a road's name goes: middle of its longest stretch, kept the right way up */
+function roadLabel(pts){
+  let best=null; for(let j=1;j<pts.length;j++){const a=pts[j-1],b=pts[j],l=Math.hypot(b[0]-a[0],b[1]-a[1]); if(!best||l>best.l) best={a,b,l};}
+  if(!best) return null; let an=Math.atan2(best.b[1]-best.a[1],best.b[0]-best.a[0])*180/Math.PI; if(an>90) an-=180; if(an<=-90) an+=180;
+  return {x:(best.a[0]+best.b[0])/2,y:(best.a[1]+best.b[1])/2,a:an};
+}
+const roadText=i=>[i.l,i.dim?fmt(plen(i.pts))+' × '+fmt(lim(i.w,4,600,60)*zs(i)*mpu())+' wide':''].filter(Boolean).join('  ·  ');
+/* layer 0 = kerb, 1 = surface, 2 = centre line and name; drawing by layer lets crossing roads join cleanly */
+function roadSvg(i,layer){
+  if(!i.pts||i.pts.length<2) return '';
+  const w=roadW(i), line=(c,sw,x)=>'<polyline points="'+ppts(i.pts)+'" fill="none" stroke="'+c+'" stroke-width="'+sw+'" stroke-linejoin="round" '+(x||'stroke-linecap="round"')+'/>';
+  if(layer==0) return line('#4b5563',w+4);
+  if(layer==1) return line('#d1d5db',w);
+  let s=i.cl===false?'':line('#fff',Math.max(1,Math.min(3,w/16)),'stroke-dasharray="14 10"');
+  const t=roadText(i), at=t&&roadLabel(i.pts);
+  if(at){ const f=Math.max(10,Math.min(18,w*.35)); s+='<text transform="translate('+at.x+' '+at.y+') rotate('+at.a+')" y="'+f*.35+'" text-anchor="middle" font-size="'+f+'" font-weight="700" fill="#1f2937" stroke="#d1d5db" stroke-width="4" paint-order="stroke" font-family="Arial">'+E(t)+'</text>'; }
+  return s;
+}
 
 /* ---------- geometry ---------- */
 function fitVB(){const r=svg().getBoundingClientRect(); if(!r.width) return false; vb.h=vb.w*r.height/r.width; return true;}
@@ -2216,7 +2277,7 @@ function world(e){const r=svg().getBoundingClientRect(); return {x:vb.x+(e.clien
 const dS=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a[0])*dx+(p.y-a[1])*dy)/l)):0;return Math.hypot(p.x-a[0]-t*dx,p.y-a[1]-t*dy);};
 function bb(i){
   if(i.t=='door'){const q=doorShape(i).lines.flat(),xs=q.map(p=>p[0]),ys=q.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];}
-  if(i.pts){const xs=i.pts.map(p=>p[0]),ys=i.pts.map(p=>p[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];}
+  if(i.pts){const xs=i.pts.map(p=>p[0]),ys=i.pts.map(p=>p[1]),h=i.t=='rd'?roadW(i)/2:0;return [Math.min(...xs)-h,Math.min(...ys)-h,Math.max(...xs)+h,Math.max(...ys)+h];}
   if(i.x1!=null) return [Math.min(i.x1,i.x2),Math.min(i.y1,i.y2),Math.max(i.x1,i.x2),Math.max(i.y1,i.y2)];
   return [i.x-18,i.y-12,i.x+18,i.y+12];
 }
@@ -2227,16 +2288,17 @@ function sp(p){
   cur().it.forEach(i=>{ if(i.hd||i===chain) return; const pts=i.pts?i.pts:(i.x1!=null?[[i.x1,i.y1],[i.x2,i.y1],[i.x2,i.y2],[i.x1,i.y2]]:[]); pts.forEach(q=>{const d=Math.hypot(q[0]-p.x,q[1]-p.y); if(d<bd){bd=d;best=q;}});});
   return best?[best[0],best[1]]:g;
 }
-function ortho(l,pt,shift){const t=chain?chain.t:tool; const f=(t=='w'||t=='g'||t=='d')?!shift:shift; if(!f) return pt; return Math.abs(pt[0]-l[0])>=Math.abs(pt[1]-l[1])?[pt[0],l[1]]:[l[0],pt[1]];}
+function ortho(l,pt,shift){const t=chain?chain.t:tool; const f=(t=='w'||t=='g'||t=='d')?!shift:shift; /* roads and free shapes: any angle unless Shift */ if(!f) return pt; return Math.abs(pt[0]-l[0])>=Math.abs(pt[1]-l[1])?[pt[0],l[1]]:[l[0],pt[1]];}
 function hit(p){
   const tol=8*pxw(), it=cur().it;
   for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.t=='door'&&!i.hd&&!i.lk&&doorDist(i,p)<tol+6) return i; }
-  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.hd||i.lk||i.t=='door') continue; let d=1e9;
+  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.hd||i.lk||i.t=='door'||ground(i)) continue; let d=1e9;
     if(i.pts){for(let j=1;j<i.pts.length;j++) d=Math.min(d,dS(p,i.pts[j-1],i.pts[j]));}
     else if(i.x1!=null){const a=[i.x1,i.y1],b=[i.x2,i.y1],c=[i.x2,i.y2],e=[i.x1,i.y2]; d=Math.min(dS(p,a,b),dS(p,b,c),dS(p,c,e),dS(p,e,a));}
     else d=Math.hypot(p.x-i.x,p.y-i.y)-(i.t=='c'?11*zs(i)-9:(i.t=='v'||i.t=='e'?12:i.t=='tx'?10:2)*zs(i));
     if(d<tol) return i; }
   for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(!i.hd&&!i.lk&&i.t=='b'){const b=bb(i); if(p.x>b[0]&&p.x<b[2]&&p.y>b[1]&&p.y<b[3]) return i;} }
+  for(const t of ['rd','rv']) for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.t==t&&!i.hd&&!i.lk&&groundDist(i,p)<tol) return i; }
   return null;
 }
 function handles(){
@@ -2303,7 +2365,7 @@ function snapDoor(d,items,tol){
   let best=null;
   items.forEach(o=>{ if(o.hd) return; let segs=[];
     if(o.pts&&'wgd'.includes(o.t)) for(let j=1;j<o.pts.length;j++) segs.push([o.pts[j-1],o.pts[j]]);
-    else if(o.x1!=null){ const A=[o.x1,o.y1],B=[o.x2,o.y1],C=[o.x2,o.y2],D=[o.x1,o.y2]; segs=[[A,B],[B,C],[D,C],[A,D]]; }
+    else if(o.x1!=null&&o.t!='rv'){ const A=[o.x1,o.y1],B=[o.x2,o.y1],C=[o.x2,o.y2],D=[o.x1,o.y2]; segs=[[A,B],[B,C],[D,C],[A,D]]; }
     segs.forEach(([a,b])=>{ const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy); if(!len) return;
       let t=((d.x-a[0])*dx+(d.y-a[1])*dy)/(len*len); const raw=Math.max(0,Math.min(1,t)), dist=Math.hypot(d.x-a[0]-raw*dx,d.y-a[1]-raw*dy);
       if(dist<tol&&(!best||dist<best.dist)){ const m=Math.min(.5,doorW(d)/2/len); t=Math.max(m,Math.min(1-m,t)); // keep the whole door on the wall
@@ -2324,7 +2386,7 @@ function splitBox(b,dir,n,at){
 }
 /* splits the topmost box under the pointer; returns the new parts */
 function splitAt(items,p,mode,sn){
-  for(let k=items.length-1;k>=0;k--){ const b=items[k]; if(b.x1==null||b.hd||b.lk) continue;
+  for(let k=items.length-1;k>=0;k--){ const b=items[k]; if(b.x1==null||b.t=='rv'||b.hd||b.lk) continue;
     const w=Math.abs(b.x2-b.x1), h=Math.abs(b.y2-b.y1);
     if(p.x<=Math.min(b.x1,b.x2)||p.x>=Math.max(b.x1,b.x2)||p.y<=Math.min(b.y1,b.y2)||p.y>=Math.max(b.y1,b.y2)) continue;
     const dir=mode=='v'||mode=='h'?mode:(w>=h?'v':'h'), parts=splitBox(b,dir,2,sn(dir=='v'?p.x:p.y));
@@ -2334,8 +2396,8 @@ function splitAt(items,p,mode,sn){
 }
 /* doors are drawn above all walls and buildings, but under cameras and symbols added after them */
 function drawOrder(items){
-  const rest=items.filter(i=>i.t!='door'), doors=items.filter(i=>i.t=='door'); let at=0;
-  rest.forEach((i,k)=>{ if(i.pts||i.x1!=null) at=k+1; }); rest.splice(at,0,...doors); return rest;
+  const rest=items.filter(i=>i.t!='door'&&!ground(i)), under=items.filter(i=>i.t=='rv').concat(items.filter(i=>i.t=='rd')), doors=items.filter(i=>i.t=='door'); let at=0;
+  rest.forEach((i,k)=>{ if(i.pts||i.x1!=null) at=k+1; }); rest.splice(at,0,...doors); return under.concat(rest);
 }
 const splitButtons=()=>[['v',2],['v',3],['v',4],['h',2],['h',3],['h',4]].map(([d,n])=>'<button class="pb" data-split="'+d+n+'" title="'+n+' parts '+(d=='v'?'side by side':'stacked')+'">'+(d=='v'?'▥ ':'▤ ')+n+'</button>').join('');
 const SPLITS=[['a','Auto (across the long side)'],['v','Upright wall ┃'],['h','Level wall ━']];
@@ -2343,12 +2405,14 @@ const cams=()=>cur().it.filter(i=>i.t=='c'&&!i.hd);
 
 /* ---------- render ---------- */
 function itemSvg(i,n){
+  if(i.t=='rd') return roadSvg(i,0)+roadSvg(i,1)+roadSvg(i,2);
   const st=(i.t=='w'?'stroke="#000" stroke-width="5"':i.t=='g'?'stroke="#2a6fdb" stroke-width="5"':i.t=='r'?'stroke="'+WK[i.k||'c'][1]+'" stroke-width="3.5" stroke-dasharray="'+WK[i.k||'c'][2]+'"':i.t=='m'?'stroke="#1f6feb" stroke-width="2"':'stroke="#6b7280" stroke-width="2.5" stroke-dasharray="12 8"');
   if(zs(i)!=1&&(i.pts||i.x1!=null)){ const z=zs(i); return itemSvg({...i,sz:1},n).replace(/(stroke-width|font-size)="([\d.]+)"/g,(m,k,v)=>k+'="'+v*z+'"'); }
-  if(i.pts){ const pp=i.pts.map(p=>p.join(',')).join(' ');
+  if(i.t=='rv'&&!(chain===i)) return resSvg(i);
+  if(i.pts){ const pp=ppts(i.pts);
     let s='<polyline points="'+pp+'" fill="none" '+st+'/>';
     if(i.t=='g') s+='<polyline points="'+pp+'" fill="none" stroke="#fff" stroke-width="1.6"/>';
-    if(i.t=='m'&&i.pts.length>1) s+='<text x="'+((i.pts[0][0]+i.pts[1][0])/2)+'" y="'+((i.pts[0][1]+i.pts[1][1])/2-6)+'" text-anchor="middle" font-size="15" font-weight="700" fill="#1f6feb" font-family="Arial">'+plen(i.pts).toFixed(1)+' m</text>';
+    if(i.t=='m'&&i.pts.length>1) s+='<text x="'+((i.pts[0][0]+i.pts[1][0])/2)+'" y="'+((i.pts[0][1]+i.pts[1][1])/2-6)+'" text-anchor="middle" font-size="15" font-weight="700" fill="#1f6feb" font-family="Arial">'+fmt(plen(i.pts),i.u)+'</text>';
     return s; }
   if(i.x1!=null){ const b=bb(i),w=b[2]-b[0],h=b[3]-b[1];
     return '<rect x="'+b[0]+'" y="'+b[1]+'" width="'+w+'" height="'+h+'" '+(i.t=='b'?'fill="#eef0f4" stroke="#000" stroke-width="4"':'fill="none" stroke="#6b7280" stroke-width="2.5" stroke-dasharray="12 8"')+'/>'+(i.l?'<text x="'+(b[0]+w/2)+'" y="'+(b[1]+h/2+5)+'" text-anchor="middle" font-size="16" font-weight="700" fill="#1f2a44" font-family="Arial">'+E(i.l)+'</text>':''); }
@@ -2365,7 +2429,9 @@ function render(){
   s+='<defs><pattern id="pdg" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#9aa3b2" stroke-opacity=".35" stroke-width="'+px*.8+'"/></pattern></defs>';
   s+='<rect x="0" y="0" width="'+W+'" height="800" fill="#fff" stroke="#111" stroke-opacity=".25" stroke-width="'+px+'"/>'+(gridOn?'<rect x="0" y="0" width="'+W+'" height="800" fill="url(#pdg)"/>':'');
   if(bg) s+='<image href="'+bg+'" x="0" y="0" width="'+W+'" height="800" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
-  drawOrder(cur().it).forEach(i=>{ if(i.hd) return; if(i.t=='c') n++; s+=itemSvg(i,n); });
+  const vis=drawOrder(cur().it).filter(i=>!i.hd), roads=vis.filter(i=>i.t=='rd'); let roadsDone=false;
+  const drawRoads=()=>{ if(!roadsDone){ roadsDone=true; [0,1,2].forEach(l=>roads.forEach(i=>s+=roadSvg(i,l))); } };
+  vis.forEach(i=>{ if(i.t=='rv'){ s+=itemSvg(i,n); return; } drawRoads(); if(i.t=='rd') return; if(i.t=='c') n++; s+=itemSvg(i,n); });
   S.forEach(i=>{ if(i.hd) return; const b=bb(i),pad=6*px; s+='<rect x="'+(b[0]-pad)+'" y="'+(b[1]-pad)+'" width="'+(b[2]-b[0]+2*pad)+'" height="'+(b[3]-b[1]+2*pad)+'" fill="none" stroke="#1f6feb" stroke-width="'+px*1.2+'" stroke-dasharray="'+4*px+' '+3*px+'"/>'; });
   const hs=handles();
   hs.filter(h=>h.k=='dir'||h.k=='rad').forEach(h=>s+='<line x1="'+S[0].x+'" y1="'+S[0].y+'" x2="'+h.x+'" y2="'+h.y+'" stroke="#1f6feb" stroke-width="'+px+'"/>');
@@ -2389,7 +2455,7 @@ function autosave(){ clearTimeout(saveT); saveT=setTimeout(()=>{try{localStorage
 const hpush=()=>{und.push(JSON.stringify(core())); if(und.length>80) und.shift(); red=[];};
 function soft(){ dirty=true; autosave(); render(); status(); }
 function touch(){ dirty=true; autosave(); render(); panels(); status(); }
-function apply(c){ P.proj=c.proj; P.scale=c.scale; P.sh=c.sh; P.cur=Math.min(c.cur,c.sh.length-1); S=[]; chain=null; q('#pdName').value=P.proj||''; touch(); }
+function apply(c){ P.proj=c.proj; P.scale=c.scale; P.unit=c.unit||'m'; P.sh=c.sh; P.cur=Math.min(c.cur,c.sh.length-1); S=[]; chain=null; q('#pdName').value=P.proj||''; touch(); }
 function undo(){ if(!und.length) return; red.push(JSON.stringify(core())); apply(JSON.parse(und.pop())); }
 function redo(){ if(!red.length) return; und.push(JSON.stringify(core())); apply(JSON.parse(red.pop())); }
 /* Checks a plan before it is shown. Also converts sheets saved in the other
@@ -2411,15 +2477,15 @@ function normPlan(d){
     return {title:String(s.title||'PLAN '+(n+1)).replace(/^CCTV LAYOUT PLAN - /i,''),no:s.no||'CCTV-0'+(n+1),it};
   });
   const proj=d.proj||String((d.info&&d.info.project)||'').replace(/^CCTV INSTALLATION - /i,'');
-  return {proj,scale:d.scale,sh,converted};
+  return {proj,scale:d.scale,unit:d.unit,sh,converted};
 }
 function load(raw,meta,mark){
   const d=normPlan(raw);
-  P={proj:d.proj||'',scale:d.scale||5,cur:0,sh:(d.sh&&d.sh.length?d.sh:[mkSheet(0)]),cloud:meta||null};
+  P={proj:d.proj||'',scale:d.scale||5,unit:UN[d.unit]?d.unit:'m',cur:0,sh:(d.sh&&d.sh.length?d.sh:[mkSheet(0)]),cloud:meta||null};
   S=[]; und=[]; red=[]; chain=null; dirty=!!mark||d.converted; q('#pdName').value=P.proj; panels(); fit(); status();
   if(d.converted) msg('Plan converted to this editor — check it, then press Save');
 }
-function finish(){ if(!chain) return; const it=cur().it; if(chain.pts.length<2) it.splice(it.indexOf(chain),1); else S=[chain]; chain=null; hover=null; touch(); }
+function finish(){ if(!chain) return; const it=cur().it; if(chain.pts.length<(chain.t=='rv'?3:2)) it.splice(it.indexOf(chain),1); else S=[chain]; chain=null; hover=null; touch(); }
 function setTool(t){ finish(); tool=t; q('#pdTools').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t==t)); q('#pdCv').style.cursor=t=='hand'?'grab':(t=='sel'?'default':'crosshair'); panels(); render(); }
 
 /* ---------- pointer ---------- */
@@ -2439,27 +2505,30 @@ function down(e){
   if(tool=='s'){ const before=JSON.stringify(core()), parts=splitAt(it,p,opt.s,v=>snapOn?Math.round(v/G)*G:v);
     if(parts){ und.push(before); red=[]; S=parts; touch(); } else msg('Click inside a building, not too close to its side'); return; }
   if(tool=='k'){ hpush(); const dr=newDoor(p.x,p.y,opt.d); if(!snapDoor(dr,it,Math.max(25,14*pxw()))){ dr.x=pt[0]; dr.y=pt[1]; } it.push(dr); S=[dr]; touch(); return; }
-  if('wgdrm'.includes(tool)){
-    if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; it.push(chain); }
+  if(['w','g','d','r','m','rd'].includes(tool)||(tool=='rv'&&opt.v=='free')){
+    if(!chain){ hpush(); chain={t:tool,pts:[pt]}; if(tool=='r') chain.k=opt.k; if(tool=='rd') Object.assign(chain,{w:Math.round(lim(opt.w/mpu(),4,600,60)),l:'',cl:true}); if(tool=='rv') Object.assign(chain,{sh:'free',l:''}); it.push(chain); }
     else{ const l=chain.pts[chain.pts.length-1], n2=ortho(l,pt,e.shiftKey); if(n2[0]==l[0]&&n2[1]==l[1]) return; chain.pts.push(n2); if(tool=='m') finish(); }
     render();
-  } else if(tool=='b'||tool=='o'){ hpush(); const b={t:tool,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:''}; it.push(b); S=[b]; drag={k:'box',b}; }
+  } else if(tool=='rv'){ hpush(); const b={t:'rv',sh:opt.v,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:'',dim:true}; it.push(b); S=[b]; drag={k:'box',b}; }
+  else if(tool=='b'||tool=='o'){ hpush(); const b={t:tool,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:''}; it.push(b); S=[b]; drag={k:'box',b}; }
   else if(tool=='c'){ hpush(); const c={t:'c',x:pt[0],y:pt[1],a:90,m:'s',d:''}; it.push(c); S=[c]; drag={k:'rotc',c}; touch(); }
   else { hpush(); const o2={t:tool=='t'?'tx':tool,x:pt[0],y:pt[1]}; if(tool=='e') o2.k=opt.e; if(tool=='t') o2.s='Text'; it.push(o2); S=[o2]; touch(); if(tool=='t') setTool('sel'); }
 }
 function move(e){
-  const p=world(e); q('#pdXY').textContent='x '+Math.round(p.x)+'   y '+Math.round(p.y);
+  const p=world(e); q('#pdXY').textContent='x '+fmt(p.x*mpu())+'   y '+fmt(p.y*mpu());
   if(!drag){ if(chain){ hover=sp(p); render(); } return; }
   const d=drag;
   if(d.k=='pan'){ vb.x=d.vx-(e.clientX-d.px)*pxw(); vb.y=d.vy-(e.clientY-d.py)*pxw(); render(); }
   else if(d.k=='mv'){ let dx=p.x-d.st.x, dy=p.y-d.st.y; if(!d.moved){ if(Math.hypot(dx,dy)<3*pxw()) return; d.moved=true; hpush(); }
     if(snapOn){dx=Math.round(dx/G)*G; dy=Math.round(dy/G)*G;} S.forEach((it,k)=>Object.assign(it,shifted(JSON.parse(d.orig[k]),dx,dy))); render(); }
   else if(d.k=='mq'){ d.b=p; render(); }
-  else if(d.k=='box'){ const g=sp(p); d.b.x2=g[0]; d.b.y2=g[1]; render(); }
+  else if(d.k=='box'){ const g=sp(p); d.b.x2=g[0]; d.b.y2=g[1]; if(d.b.sh=='circle') squareUp(d.b); render(); }
   else if(d.k=='rotc'){ const c=d.c; if(Math.hypot(p.x-c.x,p.y-c.y)>12*pxw()){ let a=Math.atan2(p.y-c.y,p.x-c.x)*180/Math.PI; if(e.shiftKey) a=Math.round(a/15)*15; c.a=Math.round((a+360)%360); render(); } }
   else if(d.k=='h'){ const it=S[0],h=d.h,g=gs(p);
     if(h.k=='v') it.pts[h.i]=[g[0],g[1]];
-    else if(h.k=='c'){ if(h.i==0){it.x1=g[0];it.y1=g[1];} else if(h.i==1){it.x2=g[0];it.y1=g[1];} else if(h.i==2){it.x2=g[0];it.y2=g[1];} else {it.x1=g[0];it.y2=g[1];} }
+    else if(h.k=='c'){ if(h.i==0){it.x1=g[0];it.y1=g[1];} else if(h.i==1){it.x2=g[0];it.y1=g[1];} else if(h.i==2){it.x2=g[0];it.y2=g[1];} else {it.x1=g[0];it.y2=g[1];}
+      if(it.sh=='circle'){ const L=h.i==0||h.i==3, T=h.i<2, ax=L?it.x2:it.x1, ay=T?it.y2:it.y1, d2=Math.max(Math.abs(g[0]-ax),Math.abs(g[1]-ay)), x=ax+(g[0]<ax?-d2:d2), y=ay+(g[1]<ay?-d2:d2);
+        if(L) it.x1=x; else it.x2=x; if(T) it.y1=y; else it.y2=y; } }
     else camDrag(it,h,p,e.shiftKey);
     render(); }
 }
@@ -2485,17 +2554,18 @@ function align(k){
   S.forEach((it,j)=>{ const b=bs[j]; let dx=0,dy=0; if(k=='l') dx=x0-b[0]; else if(k=='r') dx=x1-b[2]; else if(k=='cx') dx=(x0+x1)/2-(b[0]+b[2])/2; else if(k=='t') dy=y0-b[1]; else if(k=='b') dy=y1-b[3]; else dy=(y0+y1)/2-(b[1]+b[3])/2; shifted(it,dx,dy); });
   touch();
 }
-const nm=(i,n)=>i.t=='c'?'Camera '+n+(i.d?' — '+i.d:''):i.t=='r'?WK[i.k||'c'][0]:i.t=='e'?EQ[i.k||'sw'][1]:i.t=='tx'?'Text: '+i.s:(KIND[i.t]||i.t)+(i.l?' '+i.l:'');
+const nm=(i,n)=>i.t=='rv'?'Reservoir ('+RES[i.sh||'round'].replace(/ \(.*/,'')+')'+(i.l?' '+i.l:''):i.t=='c'?'Camera '+n+(i.d?' — '+i.d:''):i.t=='r'?WK[i.k||'c'][0]:i.t=='e'?EQ[i.k||'sw'][1]:i.t=='tx'?'Text: '+i.s:(KIND[i.t]||i.t)+(i.l?' '+i.l:'');
 
 /* ---------- side panel ---------- */
 const sec=(t,b)=>'<div class="pd-sec"><h4>'+t+'</h4>'+b+'</div>';
 const sel=(f,val,opts,extra)=>'<select '+(extra||'')+' data-f="'+f+'">'+opts.map(o=>'<option value="'+o[0]+'"'+(o[0]==val?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';
 const fld=(l,inner)=>'<div class="pd-f"><label>'+l+'</label>'+inner+'</div>';
+const lenF=(label,key,m)=>fld(label+' ('+un()[0]+')','<input type="number" step="any" min="0" data-len="'+key+'" value="'+toU(m)+'">');
 const num=(f,v)=>'<input type="number" data-n="1" data-f="'+f+'" value="'+Math.round(v)+'">';
 function viewFields(i){
-  if(i.m=='d') return fld('Range',num('rg',view(i,0).r));
-  return views(i).map((w,k)=>(i.m=='2'?'<div class="pd-n"><b>View '+(k+1)+'</b></div>':'')+[['a','Direction °',w.a],['f','View angle °',w.f],['r','Length',w.r]]
-    .map(r=>fld(r[1],'<input type="number" data-n="1" data-vw="'+k+'" data-vk="'+r[0]+'" value="'+Math.round(r[2])+'">')).join('')).join('')
+  if(i.m=='d') return lenF('Range','rg',view(i,0).r*mpu());
+  return views(i).map((w,k)=>(i.m=='2'?'<div class="pd-n"><b>View '+(k+1)+'</b></div>':'')+[['a','Direction °',Math.round(w.a)],['f','View angle °',Math.round(w.f)],['r','Length ('+un()[0]+')',toU(w.r*mpu())]]
+    .map(r=>fld(r[1],'<input type="number" step="any" data-n="1" data-vw="'+k+'" data-vk="'+r[0]+'" value="'+r[2]+'">')).join('')).join('')
     +'<div class="pd-n">Or drag on the plan: a square corner changes that side only; the round handle turns the view.</div>';
 }
 const sizeField=()=>{const v=Math.round(zs(S[0])*100); return fld('Size','<input type="range" min="40" max="400" step="5" data-sz="1" value="'+v+'" style="width:100%"><span id="pdSzV">'+v+'%</span>');};
@@ -2504,10 +2574,15 @@ function props(){
   if(S.length>1) return '<div class="pd-n">'+S.length+' objects selected</div>'+sizeField()+'<div class="pd-r"><button data-al="l" title="Align left">⇤</button><button data-al="cx" title="Center horizontally">↔</button><button data-al="r" title="Align right">⇥</button><button data-al="t" title="Align top">⤒</button><button data-al="cy" title="Center vertically">↕</button><button data-al="b" title="Align bottom">⤓</button></div><div class="pd-r"><button data-a="dup">Duplicate</button><button data-a="del">Delete</button></div>';
   const i=S[0]; let h='';
   if(i.t=='c') h+=fld('Type',sel('ty',i.ty||'',[['','—'],['Bullet','Bullet'],['Dome','Dome'],['PTZ','PTZ']]))+fld('View',sel('m',i.m||'s',[['s','Single direction'],['2','Two-way'],['d','Dome 360°']]))+viewFields(i)+fld('Location',' <input data-f="d" value="'+E(i.d||'')+'" placeholder="Location / coverage">');
-  if(i.x1!=null) h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
-  if(i.pts){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+'<div class="pd-n">'+i.pts.length+' points · length '+plen(i.pts).toFixed(1)+' m</div>'; }
-  if(i.x1!=null) h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
-  if(i.t=='door') h+=fld('Door type',sel('k',i.k||'s',Object.entries(DOORS)))+fld('Width','<input type="number" data-n="1" data-f="w" value="'+Math.round(doorW(i))+'">')+fld('Angle °',num('a',i.a))+'<div class="pd-r"><button data-flip="hg">⇆ Hinge side</button><button data-flip="fl">⇅ Opening side</button></div>';
+  if(i.t=='rv'){ h+=fld('Name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Water tank">');
+    if(i.pts) h+='<div class="pd-n">Free shape · '+i.pts.length+' corners<br>Perimeter '+fmt(plen(i.pts.concat([i.pts[0]])))+'</div>';
+    else{ const b=bb(i); h+=fld('Shape',sel('sh',i.sh||'round',Object.entries(RES).filter(o=>o[0]!='free')))+(i.sh=='circle'?lenF('Diameter','bw',(b[2]-b[0])*mpu()):lenF('Width','bw',(b[2]-b[0])*mpu())+lenF('Length','bh',(b[3]-b[1])*mpu())); }
+    h+='<div class="pd-n">Area '+fmtArea(resArea(i))+'</div><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show size on plan</label>'; }
+  if(i.t=='rd') h+=fld('Road name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Main road">')+lenF('Width','rw',lim(i.w,4,600,60)*mpu())+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div><label class="pd-ck"><input type="checkbox" data-f="cl"'+(i.cl!==false?' checked':'')+'> Centre line</label><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show length and width on plan</label>';
+  if(i.x1!=null&&i.t!='rv') h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
+  if(i.pts&&!ground(i)){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+(i.t=='m'?fld('Unit',sel('u',i.u||'',[['','Same as plan']].concat(Object.keys(UN).map(x=>[x,UN[x][3]])))):'')+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts),i.u)+'</div>'; }
+  if(i.x1!=null&&i.t!='rv') h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
+  if(i.t=='door') h+=fld('Door type',sel('k',i.k||'s',Object.entries(DOORS)))+lenF('Width','dw',doorW(i)*mpu())+fld('Angle °',num('a',i.a))+'<div class="pd-r"><button data-flip="hg">⇆ Hinge side</button><button data-flip="fl">⇅ Opening side</button></div>';
   if(i.t=='e') h+=fld('Equipment',sel('k',i.k||'sw',Object.keys(EQ).map(x=>[x,EQ[x][1]])));
   if(i.t=='tx') h+=fld('Text','<input data-f="s" value="'+E(i.s)+'">');
   if(i.x!=null) h+=fld('X / Y',num('x',i.x)+num('y',i.y));
@@ -2519,9 +2594,11 @@ function props(){
 function panels(){
   if(!built) return; const c=cur(); let h='';
   h+=sec('Project &amp; sheets','<div class="pd-tabs">'+P.sh.map((s,i)=>'<button data-sh="'+i+'" class="'+(i==P.cur?'on':'')+'">'+E(s.title||'Sheet')+'</button>').join('')+'<button data-a="addsh" title="Add sheet">＋</button></div>'
-    +fld('Sheet title','<input data-sf="title" value="'+E(c.title)+'">')+fld('Drawing no.','<input data-sf="no" value="'+E(c.no)+'">')+fld('Scale (m per grid sq.)','<input type="number" step="0.5" data-pf="scale" value="'+P.scale+'">')
+    +fld('Sheet title','<input data-sf="title" value="'+E(c.title)+'">')+fld('Drawing no.','<input data-sf="no" value="'+E(c.no)+'">')+fld('Scale ('+un()[0]+' per grid sq.)','<input type="number" step="any" min="0" data-pf="scale" value="'+toU(+P.scale||5)+'">')
     +'<div class="pd-r"><button data-a="dupsh">Duplicate sheet</button><button data-a="delsh">Delete sheet</button></div>');
   if(tool=='r') h+=sec('Wire type',sel('ok',opt.k,Object.keys(WK).map(x=>[x,WK[x][0]])));
+  if(tool=='rv') h+=sec('Reservoir shape',sel('ov',opt.v,Object.entries(RES))+'<div class="pd-n">'+(opt.v=='free'?'Click each corner, then double-click or press Enter.':'Drag on the plan to draw it.')+'</div>');
+  if(tool=='rd') h+=sec('New road',lenF('Width','ow',opt.w)+'<div class="pd-n">Click along the route, then double-click or press Enter. Hold Shift for a straight run.</div>');
   if(tool=='s') h+=sec('Split direction',sel('os',opt.s,SPLITS)+'<div class="pd-n">Click inside a building where the dividing wall should go.</div>');
   if(tool=='k') h+=sec('Door type',sel('od',opt.d,Object.entries(DOORS))+'<div class="pd-n">Click on a wall or building side.</div>');
   if(tool=='e') h+=sec('Equipment',sel('oe',opt.e,Object.keys(EQ).map(x=>[x,EQ[x][1]])));
@@ -2530,8 +2607,8 @@ function panels(){
   h+=sec('Layers ('+c.it.length+')','<div class="pd-lay">'+(rows.reverse().join('')||'<div class="pd-n">Empty sheet.</div>')+'</div>');
   const cs=cams(); const wt={}; c.it.forEach(i=>{if(i.t=='r'&&!i.hd) wt[i.k||'c']=(wt[i.k||'c']||0)+plen(i.pts);});
   h+=sec('Camera schedule',(cs.map((x,k)=>'<div class="pd-c"><b>'+(k+1)+'</b><input data-cd="'+k+'" value="'+E(x.d||'')+'" placeholder="Location / coverage"></div>').join('')||'<div class="pd-n">No cameras yet.</div>')
-    +Object.keys(wt).map(k=>'<div class="pd-w"><span>'+WK[k][0]+'</span><b>'+wt[k].toFixed(1)+' m</b></div>').join(''));
-  q('#pdSide').innerHTML=h;
+    +Object.keys(wt).map(k=>'<div class="pd-w"><span>'+WK[k][0]+'</span><b>'+fmt(wt[k])+'</b></div>').join(''));
+  q('#pdSide').innerHTML=h; q('#pdUnit').value=P.unit;
 }
 
 /* ---------- PDF (same format as phone app) ---------- */
@@ -2554,19 +2631,43 @@ function sheetPdf(d,s,idx,total){
 
   /* drawing area */
   const AX=40, AY=42, AW=740, AH=PH-AY-120, it=s.it, pts=[];
-  it.forEach(i=>{(i.pts||[]).forEach(p=>pts.push(p)); if(i.x1!=null) pts.push([i.x1,i.y1],[i.x2,i.y2]); if(i.x!=null) pts.push([i.x,i.y]);});
+  it.forEach(i=>{(i.pts||[]).forEach(p=>pts.push(p)); if(i.t=='rd'){const b=bb(i); pts.push([b[0],b[1]],[b[2],b[3]]);} if(i.x1!=null) pts.push([i.x1,i.y1],[i.x2,i.y2]); if(i.x!=null) pts.push([i.x,i.y]);});
   d.setDrawColor(229,231,235); d.setLineWidth(.3); for(let x=AX;x<=AX+AW;x+=40) d.line(x,AY,x,AY+AH); for(let y=AY;y<=AY+AH;y+=40) d.line(AX,y,AX+AW,y);
   d.setDrawColor(...grey); d.setLineWidth(.6); d.rect(AX,AY,AW,AH);
   if(pts.length){
     const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]), x0=Math.min(...xs)-40, x1=Math.max(...xs)+40, y0=Math.min(...ys)-40, y1=Math.max(...ys)+40;
     const k=Math.min(AW/(x1-x0),AH/(y1-y0)), ox=AX+(AW-(x1-x0)*k)/2, oy=AY+(AH-(y1-y0)*k)/2, T=(x,y)=>[ox+(x-x0)*k,oy+(y-y0)*k];
+    const path=(q,st,closed)=>d.lines(q.slice(1).map((p,j)=>[p[0]-q[j][0],p[1]-q[j][1]]),q[0][0],q[0][1],[1,1],st,closed);
+    const M2=a=>a.map(p=>T(p[0],p[1]));
+    it.forEach(i=>{ if(i.t!='rv') return;
+      d.setFillColor(191,227,247); d.setDrawColor(27,108,168); d.setLineWidth(1.4*zs(i));
+      const b=bb(i), a=T(b[0],b[1]), w=(b[2]-b[0])*k, h=(b[3]-b[1])*k, cx=a[0]+w/2, cy=a[1]+h/2;
+      if(i.pts) path(M2(i.pts),'FD',true); else if(i.sh=='circle'||i.sh=='oval') d.ellipse(cx,cy,w/2,h/2,'FD'); else if(i.sh=='hex') path(M2(hexPts(b)),'FD',true);
+      else if(i.sh=='rect') d.rect(a[0],a[1],w,h,'FD'); else d.roundedRect(a[0],a[1],w,h,corner(b)*k,corner(b)*k,'FD');
+      d.setTextColor(15,76,117); d.setFont('helvetica','bold');
+      if(i.l){ d.setFontSize(8*zs(i)); d.text(i.l,cx,cy+(i.dim?-2:3),{align:'center'}); }
+      if(i.dim){ d.setFontSize(7*zs(i)); d.text(sizeText(i),cx,cy+(i.l?8:3),{align:'center'}); }
+    });
+    const roads=it.filter(i=>i.t=='rd'&&i.pts.length>1);
+    d.setLineCap('round'); d.setLineJoin('round');
+    roads.forEach(i=>{ d.setDrawColor(75,85,99); d.setLineWidth(roadW(i)*k+1.6); path(M2(i.pts),'S',false); });
+    roads.forEach(i=>{ d.setDrawColor(209,213,219); d.setLineWidth(roadW(i)*k); path(M2(i.pts),'S',false); });
+    d.setLineCap('butt');
+    roads.forEach(i=>{ if(i.cl!==false){ d.setDrawColor(255,255,255); d.setLineWidth(Math.max(.5,Math.min(1.4,roadW(i)*k/16))); dash([7,5]); path(M2(i.pts),'S',false); dash([]); }
+      const t=roadText(i), at=t&&roadLabel(i.pts); if(!at) return;
+      const f=Math.max(6,Math.min(9,roadW(i)*k*.4)), c=T(at.x,at.y), rad=at.a*Math.PI/180;
+      d.setTextColor(31,41,55); d.setFont('helvetica','bold'); d.setFontSize(f);
+      const half=d.getTextWidth(t)/2, down=f*.35;
+      d.text(t,c[0]-half*Math.cos(rad)-down*Math.sin(rad),c[1]-half*Math.sin(rad)+down*Math.cos(rad),{angle:-at.a});
+    });
+    d.setLineJoin('miter');
     it.forEach(i=>{ if(i.t=='b'||i.t=='o'){
       const a=T(Math.min(i.x1,i.x2),Math.min(i.y1,i.y2)), b=T(Math.max(i.x1,i.x2),Math.max(i.y1,i.y2));
       if(i.t=='b'){d.setFillColor(...lg); d.setDrawColor(0,0,0); d.setLineWidth(2.2*zs(i)); d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'FD');}
       else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([5,3]); d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'S'); dash([]);}
       if(i.l){d.setTextColor(...navy); d.setFont('helvetica','bold'); d.setFontSize(8*zs(i)); d.text(i.l,(a[0]+b[0])/2,(a[1]+b[1])/2+3,{align:'center'});}
     }});
-    it.forEach(i=>{ if(!i.pts) return; const q=i.pts.map(p=>T(p[0],p[1]));
+    it.forEach(i=>{ if(!i.pts||ground(i)) return; const q=i.pts.map(p=>T(p[0],p[1]));
       for(let j=1;j<q.length;j++){
         if(i.t=='w'){d.setDrawColor(0,0,0); d.setLineWidth(3*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
         else if(i.t=='g'){d.setDrawColor(...blue); d.setLineWidth(3*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); d.setDrawColor(255,255,255); d.setLineWidth(zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
@@ -2574,7 +2675,7 @@ function sheetPdf(d,s,idx,total){
         else if(i.t=='m'){d.setDrawColor(...blue); d.setLineWidth(.8*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
         else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([6,4]); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); dash([]);}
       }
-      if(i.t=='m'&&q.length>1){d.setTextColor(...blue); d.setFont('helvetica','bold'); d.setFontSize(8); d.text(plen(i.pts).toFixed(1)+' m',(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2-3,{align:'center'});}
+      if(i.t=='m'&&q.length>1){d.setTextColor(...blue); d.setFont('helvetica','bold'); d.setFontSize(8); d.text(fmt(plen(i.pts),i.u),(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2-3,{align:'center'});}
       });
     it.forEach(i=>{ if(i.t!='door') return; const sh=doorShape(i), M=a=>a.map(p=>T(p[0],p[1]));
       d.setFillColor(255,255,255); poly(M(sh.gap),'F'); d.setDrawColor(...navy); d.setLineWidth(1);
@@ -2604,8 +2705,10 @@ function sheetPdf(d,s,idx,total){
   y+=20; d.setDrawColor(...blue); d.line(RX+6,y,RX+34,y); d.setDrawColor(255,255,255); d.setLineWidth(1); d.line(RX+6,y,RX+34,y); d.text('Glass / window / shopfront',RX+40,y+3);
   y+=20; d.setDrawColor(...grey); d.setLineWidth(1); dash([6,4]); d.line(RX+6,y,RX+34,y); dash([]); d.text('Porch / boundary / open area',RX+40,y+3);
   if(s.it.some(i=>i.t=='door')){ y+=20; d.setDrawColor(...navy); d.setLineWidth(1); d.line(RX+12,y+6,RX+12,y-8); d.line(RX+12,y-8,RX+22,y-4); d.line(RX+22,y-4,RX+26,y+6); d.line(RX+6,y+6,RX+12,y+6); d.line(RX+26,y+6,RX+34,y+6); d.setTextColor(0,0,0); d.text('Door',RX+40,y+3); }
+  if(s.it.some(i=>i.t=='rv')){ y+=20; d.setFillColor(191,227,247); d.setDrawColor(27,108,168); d.setLineWidth(1); d.roundedRect(RX+6,y-7,28,13,4,4,'FD'); d.setTextColor(0,0,0); d.text('Reservoir / water body',RX+40,y+3); }
+  if(s.it.some(i=>i.t=='rd')){ y+=20; d.setDrawColor(75,85,99); d.setLineWidth(11); d.line(RX+6,y,RX+34,y); d.setDrawColor(209,213,219); d.setLineWidth(9); d.line(RX+6,y,RX+34,y); d.setDrawColor(255,255,255); d.setLineWidth(1); dash([5,3]); d.line(RX+6,y,RX+34,y); dash([]); d.setTextColor(0,0,0); d.text('Road',RX+40,y+3); }
   const wt={}; s.it.forEach(i=>{if(i.t=='r')wt[i.k||'c']=(wt[i.k||'c']||0)+plen(i.pts);});
-  Object.keys(wt).forEach(k=>{y+=20; d.setDrawColor(...WP[k][0]); d.setLineWidth(1.6); dash(WP[k][1]); d.line(RX+6,y,RX+34,y); dash([]); d.setTextColor(0,0,0); d.text(WK[k][0]+' (approx. '+wt[k].toFixed(0)+' m)',RX+40,y+3);});
+  Object.keys(wt).forEach(k=>{y+=20; d.setDrawColor(...WP[k][0]); d.setLineWidth(1.6); dash(WP[k][1]); d.line(RX+6,y,RX+34,y); dash([]); d.setTextColor(0,0,0); d.text(WK[k][0]+' (approx. '+fmt(wt[k])+')',RX+40,y+3);});
   y+=34; hd(y,'CAMERA SCHEDULE'); y+=34; d.setFont('helvetica','bold'); d.setFontSize(8); d.text('No.',RX+6,y-6); d.text('Location / Coverage',RX+34,y-6);
   d.setDrawColor(...grey); d.setLineWidth(.5); d.line(RX,y,RX+RW,y);
   const cs=s.it.filter(i=>i.t=='c'), dv=s.it.filter(i=>i.t=='v').length, rh=Math.max(11,Math.min(20,(PH-110-y-130)/Math.max(cs.length,1)));
@@ -2631,10 +2734,10 @@ async function pdf(){
 function build(){
   if(built) return;
   const st=document.createElement('style');
-  st.textContent='.pd{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:#2b2d31;color:#e6e8eb;font:13px/1.4 Inter,Segoe UI,Arial,sans-serif}.pd.hidden{display:none}.pd button{width:auto;margin:0;padding:6px 10px;border:1px solid #4a4d55;background:#3a3d44;color:#e6e8eb;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500}.pd button:hover{background:#4a4e57}.pd button.on,.pd button.pri{background:#1f6feb;border-color:#1f6feb;color:#fff}.pd input,.pd select{width:100%;margin:0;padding:5px 7px;background:#1f2023;color:#e6e8eb;border:1px solid #4a4d55;border-radius:5px;font-size:12px}.pd input[type=checkbox]{width:auto}.pd input[type=range]{width:90px;padding:0}.pd-top{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#1f2023;border-bottom:1px solid #111}.pd-top input#pdName{width:220px;font-weight:600}.pd-sp{flex:1}.pd-main{flex:1;display:flex;min-height:0}.pd-tools{width:46px;background:#232427;display:flex;flex-direction:column;gap:4px;padding:6px;overflow:auto}.pd-tools button{width:34px!important;height:34px;padding:0!important;font-size:15px}.pd-cv{flex:1;background:#4a4d55;position:relative;overflow:hidden}#pdSvg{width:100%;height:100%;display:block;touch-action:none;user-select:none}.pd-side{width:290px;background:#2b2d31;border-left:1px solid #111;overflow:auto}.pd-sec{padding:8px 10px;border-bottom:1px solid #1f2023}.pd-sec h4{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#9aa0aa}.pd-f{display:flex;align-items:center;gap:6px;margin:4px 0}.pd-f label{flex:0 0 92px;color:#9aa0aa;font-size:11px}.pd-r,.pd-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.pd-n{color:#9aa0aa;font-size:12px;padding:4px 0}.pd-ck{display:block;margin:4px 0;font-size:12px}.pd-lay{max-height:220px;overflow:auto}.pd-l{display:flex;align-items:center;gap:4px;padding:3px 4px;border-radius:4px;cursor:pointer}.pd-l span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pd-l:hover{background:#383b42}.pd-l.on{background:#1f4f9a}.pd-l button{padding:0 4px!important;border:0!important;background:none!important}.pd-c{display:flex;gap:6px;align-items:center;margin:3px 0}.pd-c b{flex:0 0 20px;height:20px;border-radius:50%;background:#d62828;color:#fff;text-align:center;line-height:20px;font-size:11px}.pd-w{display:flex;justify-content:space-between;margin-top:4px}.pd-st{display:flex;gap:18px;padding:3px 12px;background:#1f2023;border-top:1px solid #111;color:#9aa0aa;font-size:11px}.pd-st span:nth-child(2){flex:1}';
+  st.textContent='.pd{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:#2b2d31;color:#e6e8eb;font:13px/1.4 Inter,Segoe UI,Arial,sans-serif}.pd.hidden{display:none}.pd button{width:auto;margin:0;padding:6px 10px;border:1px solid #4a4d55;background:#3a3d44;color:#e6e8eb;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500}.pd button:hover{background:#4a4e57}.pd button.on,.pd button.pri{background:#1f6feb;border-color:#1f6feb;color:#fff}.pd input,.pd select{width:100%;margin:0;padding:5px 7px;background:#1f2023;color:#e6e8eb;border:1px solid #4a4d55;border-radius:5px;font-size:12px}.pd input[type=checkbox]{width:auto}.pd input[type=range]{width:90px;padding:0}.pd-top{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#1f2023;border-bottom:1px solid #111}.pd-top input#pdName{width:220px;font-weight:600}.pd-top select#pdUnit{width:auto}.pd-sp{flex:1}.pd-main{flex:1;display:flex;min-height:0}.pd-tools{width:46px;background:#232427;display:flex;flex-direction:column;gap:4px;padding:6px;overflow:auto}.pd-tools button{width:34px!important;height:34px;padding:0!important;font-size:15px}.pd-cv{flex:1;background:#4a4d55;position:relative;overflow:hidden}#pdSvg{width:100%;height:100%;display:block;touch-action:none;user-select:none}.pd-side{width:290px;background:#2b2d31;border-left:1px solid #111;overflow:auto}.pd-sec{padding:8px 10px;border-bottom:1px solid #1f2023}.pd-sec h4{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#9aa0aa}.pd-f{display:flex;align-items:center;gap:6px;margin:4px 0}.pd-f label{flex:0 0 92px;color:#9aa0aa;font-size:11px}.pd-r,.pd-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.pd-n{color:#9aa0aa;font-size:12px;padding:4px 0}.pd-ck{display:block;margin:4px 0;font-size:12px}.pd-lay{max-height:220px;overflow:auto}.pd-l{display:flex;align-items:center;gap:4px;padding:3px 4px;border-radius:4px;cursor:pointer}.pd-l span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pd-l:hover{background:#383b42}.pd-l.on{background:#1f4f9a}.pd-l button{padding:0 4px!important;border:0!important;background:none!important}.pd-c{display:flex;gap:6px;align-items:center;margin:3px 0}.pd-c b{flex:0 0 20px;height:20px;border-radius:50%;background:#d62828;color:#fff;text-align:center;line-height:20px;font-size:11px}.pd-w{display:flex;justify-content:space-between;margin-top:4px}.pd-st{display:flex;gap:18px;padding:3px 12px;background:#1f2023;border-top:1px solid #111;color:#9aa0aa;font-size:11px}.pd-st span:nth-child(2){flex:1}';
   document.head.appendChild(st);
   const d=document.createElement('div'); d.id='pd'; d.className='pd hidden';
-  d.innerHTML='<div class="pd-top"><button data-a="close">✕ Close</button><input id="pdName" placeholder="Plan / site name"><button data-a="undo" title="Ctrl+Z">↶</button><button data-a="redo" title="Ctrl+Y">↷</button><button data-a="fit" title="Ctrl+0">Fit</button><span id="pdZ">100%</span><button data-a="grid" class="on">Grid</button><button data-a="snap" class="on">Snap</button><button data-a="bg">🖼 Trace image</button><input type="range" id="pdBgO" min="5" max="100" value="40" title="Image opacity"><span class="pd-sp"></span><button data-a="copen">☁ Open</button><button data-a="csave" class="pri" title="Ctrl+S">☁ Save</button><button data-a="chist">🕘 History</button><button data-a="pdf">⬇ PDF</button></div><div class="pd-main"><div class="pd-tools" id="pdTools"></div><div class="pd-cv" id="pdCv"><svg id="pdSvg"></svg></div><div class="pd-side" id="pdSide"></div></div><div class="pd-st"><span id="pdXY">x 0   y 0</span><span id="pdMsg"></span><span id="pdSel"></span></div><input type="file" id="pdFile" accept="image/*" hidden>';
+  d.innerHTML='<div class="pd-top"><button data-a="close">✕ Close</button><input id="pdName" placeholder="Plan / site name"><button data-a="undo" title="Ctrl+Z">↶</button><button data-a="redo" title="Ctrl+Y">↷</button><button data-a="fit" title="Ctrl+0">Fit</button><span id="pdZ">100%</span><button data-a="grid" class="on">Grid</button><button data-a="snap" class="on">Snap</button><select id="pdUnit" title="Measurement unit"><option value="cm">cm</option><option value="m">m</option><option value="km">km</option><option value="ft">feet</option></select><button data-a="bg">🖼 Trace image</button><input type="range" id="pdBgO" min="5" max="100" value="40" title="Image opacity"><span class="pd-sp"></span><button data-a="copen">☁ Open</button><button data-a="csave" class="pri" title="Ctrl+S">☁ Save</button><button data-a="chist">🕘 History</button><button data-a="pdf">⬇ PDF</button></div><div class="pd-main"><div class="pd-tools" id="pdTools"></div><div class="pd-cv" id="pdCv"><svg id="pdSvg"></svg></div><div class="pd-side" id="pdSide"></div></div><div class="pd-st"><span id="pdXY">x 0   y 0</span><span id="pdMsg"></span><span id="pdSel"></span></div><input type="file" id="pdFile" accept="image/*" hidden>';
   document.body.appendChild(d); built=true;
   q('#pdTools').innerHTML=TL.map(t=>'<button data-t="'+t[0]+'" title="'+t[2]+'">'+t[3]+'</button>').join('');
   q('#pdTools').onclick=e=>{const b=e.target.closest('button'); if(b) setTool(b.dataset.t);};
@@ -2651,24 +2754,32 @@ function build(){
   });
   q('#pdFile').onchange=e=>{const f=e.target.files[0]; if(f){bg=URL.createObjectURL(f); render();} e.target.value='';};
   q('#pdBgO').oninput=e=>{bgop=e.target.value/100; render();};
+  q('#pdUnit').onchange=e=>{ finish(); hpush(); P.unit=e.target.value; e.target.blur(); touch(); };
   q('#pdName').oninput=e=>{P.proj=e.target.value; soft();};
   const side=q('#pdSide');
-  side.addEventListener('focusin',e=>{const t=e.target; if(t.dataset&&(t.dataset.f||t.dataset.sf||t.dataset.pf||t.dataset.cd!=null||t.dataset.sz||t.dataset.vw!=null)) hpush();});
+  side.addEventListener('focusin',e=>{const t=e.target; if(t.dataset&&(t.dataset.f||t.dataset.sf||t.dataset.pf||t.dataset.cd!=null||t.dataset.sz||t.dataset.vw!=null||(t.dataset.len&&t.dataset.len!='ow'))) hpush();});
   side.addEventListener('input',e=>{
     const t=e.target,ds=t.dataset;
     if(ds.sz){ S.forEach(i=>{if(!i.lk) i.sz=+t.value/100;}); q('#pdSzV').textContent=t.value+'%'; soft(); }
-    else if(ds.vw!=null&&S[0]){ if(t.value===''||(ds.vk!='a'&&!(+t.value>0))) return; setView(S[0],+ds.vw,{[ds.vk]:+t.value}); soft(); }
-    else if(ds.f&&!['ok','oe','os','od'].includes(ds.f)&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); soft(); }
+    else if(ds.vw!=null&&S[0]){ if(t.value===''||(ds.vk!='a'&&!(+t.value>0))) return; setView(S[0],+ds.vw,{[ds.vk]:ds.vk=='r'?fromU(+t.value)/mpu():+t.value}); soft(); }
+    else if(ds.len){ const m=fromU(+t.value), v=m/mpu(), i=S[0]; if(!(m>0)) return;
+      if(ds.len=='ow'){ opt.w=m; return; }
+      if(!i) return;
+      if(ds.len=='rg') i.rg=v; else if(ds.len=='dw'||ds.len=='rw') i.w=v;
+      else { const b=bb(i); i.x1=b[0]; i.y1=b[1]; i.x2=b[2]; i.y2=b[3]; if(ds.len=='bw'){ i.x2=b[0]+v; if(i.sh=='circle') i.y2=b[1]+v; } else i.y2=b[1]+v; }
+      soft(); }
+    else if(ds.f&&!['ok','oe','os','od','ov'].includes(ds.f)&&S[0]){ S[0][ds.f]=t.type=='checkbox'?t.checked:(ds.n?+t.value:t.value); if(ds.f=='sh'&&t.value=='circle') squareUp(S[0]); soft(); }
     else if(ds.sf){ cur()[ds.sf]=t.value; soft(); }
-    else if(ds.pf){ P.scale=+t.value||5; soft(); }
+    else if(ds.pf){ const m=fromU(+t.value); if(m>0){ P.scale=m; soft(); } }
     else if(ds.cd!=null){ cams()[+ds.cd].d=t.value; soft(); }
   });
   side.addEventListener('change',e=>{
     const t=e.target,ds=t.dataset;
     if(ds.f=='t'&&S[0]&&S[0].x1!=null){} 
     if(t.id==undefined&&t.tagName=='SELECT'&&t.dataset.f=='ok'){}
-    if(['ok','oe','os','od'].includes(ds.f)){ opt[ds.f[1]]=t.value; return; }
-    if(ds.f||ds.sf||ds.pf||ds.sz||ds.vw!=null) touch();
+    if(['ok','oe','os','od','ov'].includes(ds.f)){ opt[ds.f[1]]=t.value; if(ds.f=='ov'){ finish(); panels(); } return; }
+    if(ds.len=='ow') return;
+    if(ds.f||ds.sf||ds.pf||ds.sz||ds.vw!=null||ds.len) touch();
   });
   side.addEventListener('click',e=>{
     const b=e.target.closest('button'), row=e.target.closest('.pd-l');
@@ -2708,7 +2819,7 @@ function openEditor(d,meta){
   build(); open=true; q('#pd').classList.remove('hidden');
   if(!d){ let dr=null; try{dr=JSON.parse(localStorage.getItem(KEY));}catch(e){}
     if(dr&&dr.dirty&&dr.core&&dr.core.sh&&confirm('Restore your unsaved draft from the last session?')){ load(dr.core,dr.cloud,true); return setTool('sel'); }
-    d={proj:'',scale:5,sh:[mkSheet(0)]}; }
+    d={proj:'',scale:5,unit:'m',sh:[mkSheet(0)]}; }
   load(d,meta||null,false); setTool('sel'); setTimeout(fit,30);
   if(d.sh.some(s=>!Array.isArray(s.it))) setTimeout(()=>msg('Plan converted to this editor — check it, then press Save'),60);
 }
