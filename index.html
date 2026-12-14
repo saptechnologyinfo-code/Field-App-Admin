@@ -2268,8 +2268,9 @@ const W=1200, G=10, KEY='pd_draft_v1';
 const WK={c:['CCTV cable','#d62828','12 8'],f:['Fiber optic','#7c3aed','2 6'],p:['Power cable','#111827','16 6 3 6'],l:['LAN / UTP','#1e8e5a','10 6']};
 const WP={c:[[214,40,40],[6,4]],f:[[124,58,237],[1,4]],p:[[17,24,39],[8,3,2,3]],l:[[30,142,90],[5,3]]};
 const EQ={sw:['SW','PoE switch'],jb:['JB','Junction box'],pw:['PWR','Power point'],tv:['TV','TV / monitor'],rk:['RACK','Network rack'],ups:['UPS','UPS'],ap:['AP','WiFi AP'],pl:['POLE','Pole'],dr:['DOOR','Door']};
-const KIND={w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',rv:'Reservoir',rd:'Road',st:'Stupa',v:'DVR/NVR',tx:'Text',m:'Measure',door:'Door',c:'Camera'};
-const TL=[['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['rv','Q','Reservoir (Q) — drag to draw','💧'],['st','U','Stupa / dome (U) — drag from the centre outwards','🛕'],['rd','A','Road (A) — click points, double-click to finish','🛣'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
+const BUILDOBJ={"stairs": "Staircase", "lift": "Lift / elevator", "ramp": "Ramp", "wc": "Toilet", "desk": "Desk / counter", "rack": "Storage cabinet", "gate": "Gate", "park": "Parking bay"};
+const KIND={...BUILDOBJ,w:'Wall',g:'Glass',d:'Boundary',b:'Building',o:'Open area',p:'Pillar',rv:'Reservoir',rd:'Road',st:'Stupa',v:'DVR/NVR',tx:'Text',m:'Measure',door:'Door',c:'Camera'};
+const TL=[...Object.entries(BUILDOBJ).map(([id,name])=>[id,'',name+' — drag to draw',({stairs:'▤',lift:'↕',ramp:'◢',wc:'WC',desk:'▭',rack:'▥',gate:'╫',park:'P'})[id]]),['sel','V','Select / move (V)','⬉'],['hand','H','Pan (H or hold Space)','✋'],['w','W','Wall (W)','▬'],['g','G','Glass / window (G)','═'],['d','D','Boundary (D)','┅'],['b','B','Building box (B)','▭'],['o','O','Open area (O)','⬚'],['p','P','Pillar (P)','◻'],['rv','Q','Reservoir (Q) — drag to draw','💧'],['st','U','Stupa / dome (U) — drag from the centre outwards','🛕'],['rd','A','Road (A) — click points, double-click to finish','🛣'],['s','S','Split a building into parts (S) — click inside it','✂'],['k','K','Door (K) — click on a wall','🚪'],['c','C','Camera (C) — click, drag to aim','📷'],['v','N','DVR / NVR (N)','🖥'],['e','E','Equipment (E)','🔌'],['r','R','Wire (R)','〰'],['m','M','Measure (M)','📏'],['t','T','Text (T)','T']];
 const mkSheet=i=>({title:['GROUND FLOOR','FIRST FLOOR','SECOND FLOOR','THIRD FLOOR'][i]||'FLOOR '+(i+1),no:'CCTV-0'+(i+1),it:[]});
 let P=null,tool='sel',S=[],vb={x:0,y:0,w:W,h:800},und=[],red=[],bg=null,bgop=.4,dirty=false,snapOn=true,gridOn=true,chain=null,hover=null,drag=null,clip=[],opt={k:'c',e:'sw',s:'a',d:'s',v:'round',w:6,u:'terrace'},space=false,built=false,saveT=0,cloud=null;
 const cur=()=>P.sh[P.cur], svg=()=>q('#pdSvg'), pxw=()=>vb.w/(svg().clientWidth||800), core=()=>({proj:P.proj,scale:P.scale,unit:P.unit,mw:P.mw,mh:P.mh,cur:P.cur,sh:P.sh});
@@ -2425,6 +2426,7 @@ function sp(p){
 function ortho(l,pt,shift){const t=chain?chain.t:tool; const f=(t=='w'||t=='g'||t=='d')?!shift:shift; /* roads and free shapes: any angle unless Shift */ if(!f) return pt; return Math.abs(pt[0]-l[0])>=Math.abs(pt[1]-l[1])?[pt[0],l[1]]:[l[0],pt[1]];}
 function hit(p){
   const tol=8*pxw(), it=cur().it;
+  const near=it.filter(i=>i.t==='c'&&!i.hd&&!i.lk).map(i=>({i,d:Math.hypot(p.x-i.x,p.y-i.y)})).filter(o=>o.d<=Math.max(14*pxw(),11*zs(o.i)+3*pxw())).sort((a,b)=>a.d-b.d); if(near.length) return near[0].i;
   for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.t=='door'&&!i.hd&&!i.lk&&doorDist(i,p)<tol+6) return i; }
   for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.hd||i.lk||i.t=='door'||ground(i)) continue; let d=1e9;
     if(i.pts){for(let j=1;j<i.pts.length;j++) d=Math.min(d,dS(p,i.pts[j-1],i.pts[j]));}
@@ -2432,7 +2434,7 @@ function hit(p){
     else if(i.x1!=null){const a=[i.x1,i.y1],b=[i.x2,i.y1],c=[i.x2,i.y2],e=[i.x1,i.y2]; d=Math.min(dS(p,a,b),dS(p,b,c),dS(p,c,e),dS(p,e,a));}
     else d=Math.hypot(p.x-i.x,p.y-i.y)-(i.t=='c'?11*zs(i)-9:(i.t=='v'||i.t=='e'?12:i.t=='tx'?10:2)*zs(i));
     if(d<tol) return i; }
-  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(!i.hd&&!i.lk&&i.t=='st'&&i.sh!='plat'){const g=stGeo(i); if(Math.hypot(p.x-g.x,p.y-g.y)<g.r) return i;} if(!i.hd&&!i.lk&&(i.t=='b'||(i.t=='st'&&i.sh=='plat'))){const b=bb(i); if(p.x>b[0]&&p.x<b[2]&&p.y>b[1]&&p.y<b[3]) return i;} }
+  for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(!i.hd&&!i.lk&&i.t=='st'&&i.sh!='plat'){const g=stGeo(i); if(Math.hypot(p.x-g.x,p.y-g.y)<g.r) return i;} if(!i.hd&&!i.lk&&(i.t=='b'||BUILDOBJ[i.t]||(i.t=='st'&&i.sh=='plat'))){const b=bb(i); if(p.x>b[0]&&p.x<b[2]&&p.y>b[1]&&p.y<b[3]) return i;} }
   for(const t of ['rd','rv']) for(let k=it.length-1;k>=0;k--){ const i=it[k]; if(i.t==t&&!i.hd&&!i.lk&&groundDist(i,p)<tol) return i; }
   return null;
 }
@@ -2539,7 +2541,10 @@ const SPLITS=[['a','Auto (across the long side)'],['v','Upright wall ┃'],['h',
 const cams=()=>cur().it.filter(i=>i.t=='c'&&!i.hd);
 
 /* ---------- render ---------- */
+function objectLines(i){const [x,y,X,Y]=bb(i),w=X-x,h=Y-y, lines=[];const line=(a,b,c,d)=>lines.push([x+a*w,y+b*h,x+c*w,y+d*h]);if(i.t==='stairs'){for(let j=1;j<10;j++)line(0,j/10,1,j/10);line(.5,.85,.5,.15);line(.5,.15,.35,.3);line(.5,.15,.65,.3);}else if(i.t==='lift'){line(0,0,1,1);line(1,0,0,1);}else if(i.t==='ramp'){line(.5,.85,.5,.15);line(.5,.15,.3,.35);line(.5,.15,.7,.35);}else if(i.t==='gate'){for(let j=1;j<8;j++)line(j/8,0,j/8,1);}else if(i.t==='rack'){line(0,.33,1,.33);line(0,.66,1,.66);}return lines;}
 function itemSvg(i,n){
+  if(BUILDOBJ[i.t]){const [x,y,X,Y]=bb(i);return `<rect x="${x}" y="${y}" width="${X-x}" height="${Y-y}" fill="none" stroke="#475569" stroke-width="2"/>`+objectLines(i).map(a=>`<line x1="${a[0]}" y1="${a[1]}" x2="${a[2]}" y2="${a[3]}" stroke="#475569" stroke-width="1.5"/>`).join('')+`<text x="${(x+X)/2}" y="${Y+12}" text-anchor="middle" font-size="11" fill="#334155">${E(i.l||BUILDOBJ[i.t])}</text>`;}
+
   if(i.t=='rd') return roadSvg(i,0)+roadSvg(i,1)+roadSvg(i,2);
   const st=(i.t=='w'?'stroke="#000" stroke-width="5"':i.t=='g'?'stroke="#2a6fdb" stroke-width="5"':i.t=='r'?'stroke="'+WK[i.k||'c'][1]+'" stroke-width="3.5" stroke-dasharray="'+WK[i.k||'c'][2]+'"':i.t=='m'?'stroke="#1f6feb" stroke-width="2"':'stroke="#6b7280" stroke-width="2.5" stroke-dasharray="12 8"');
   if(zs(i)!=1&&(i.pts||i.x1!=null)){ const z=zs(i); return itemSvg({...i,sz:1},n).replace(/(stroke-width|font-size)="([\d.]+)"/g,(m,k,v)=>k+'="'+v*z+'"'); }
@@ -2563,7 +2568,9 @@ function render(){
   if(!built||!fitVB()) return; const px=pxw(); let s='', n=0;
   s+='<defs><pattern id="pdg" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#9aa3b2" stroke-opacity=".35" stroke-width="'+px*.8+'"/></pattern></defs>';
   s+='<rect x="0" y="0" width="'+MW()+'" height="'+MH()+'" fill="#fff" stroke="#111" stroke-opacity=".25" stroke-width="'+px+'"/>'+(gridOn?'<rect x="0" y="0" width="'+MW()+'" height="'+MH()+'" fill="url(#pdg)"/>':'');
-  if(bg) s+='<image href="'+bg+'" x="0" y="0" width="'+MW()+'" height="'+MH()+'" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
+  if(false && bg) s+='<image href="'+bg+'" x="0" y="0" width="'+MW()+'" height="'+MH()+'" opacity="'+bgop+'" preserveAspectRatio="xMidYMid meet" style="pointer-events:none"/>';
+  const tr=cur().trace; if(tr&&!tr.hidden){const b=traceBox(tr); s+='<image href="'+E(tr.data)+'" x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'" opacity="'+tr.opacity+'" style="pointer-events:none"/>';}
+  if(q('#pdBgO')) q('#pdBgO').value=tr?tr.opacity*100:40;
   const vis=drawOrder(cur().it).filter(i=>!i.hd), roads=vis.filter(i=>i.t=='rd'); let roadsDone=false;
   const drawRoads=()=>{ if(!roadsDone){ roadsDone=true; [0,1,2].forEach(l=>roads.forEach(i=>s+=roadSvg(i,l))); } };
   vis.forEach(i=>{ if(i.t=='rv'){ s+=itemSvg(i,n); return; } drawRoads(); if(i.t=='rd') return; if(i.t=='c') n++; s+=itemSvg(i,n); });
@@ -2579,15 +2586,15 @@ function render(){
 }
 function fit(){
   const r=svg().getBoundingClientRect(), asp=(r.height/(r.width||1))||.6, v=cur().it.filter(i=>!i.hd);
-  if(!v.length||P.mw){ const b=v.map(bb).concat([[0,0,MW(),MH()]]),x0=Math.min(...b.map(k=>k[0])),y0=Math.min(...b.map(k=>k[1])),x1=Math.max(...b.map(k=>k[2])),y1=Math.max(...b.map(k=>k[3])),w=Math.max(x1-x0+80,(y1-y0+80)/asp); vb={x:(x0+x1)/2-w/2,y:(y0+y1)/2-w*asp/2,w,h:w*asp}; }
+  if(!v.length||P.mw||cur().trace){ const b=v.map(bb).concat([[0,0,MW(),MH()]]),x0=Math.min(...b.map(k=>k[0])),y0=Math.min(...b.map(k=>k[1])),x1=Math.max(...b.map(k=>k[2])),y1=Math.max(...b.map(k=>k[3])),w=Math.max(x1-x0+80,(y1-y0+80)/asp); vb={x:(x0+x1)/2-w/2,y:(y0+y1)/2-w*asp/2,w,h:w*asp}; }
   else{ const b=v.map(bb),x0=Math.min(...b.map(k=>k[0]))-80,x1=Math.max(...b.map(k=>k[2]))+80,y0=Math.min(...b.map(k=>k[1]))-80,y1=Math.max(...b.map(k=>k[3]))+80,w=Math.max(x1-x0,(y1-y0)/asp,300); vb={x:(x0+x1)/2-w/2,y:(y0+y1)/2-w*asp/2,w,h:w*asp}; }
   render();
 }
 
 /* ---------- state ---------- */
 const msg=t=>{const m=q('#pdMsg'); if(m) m.textContent=t;};
-function status(){ msg(dirty?'● Unsaved changes':(P.cloud?'✓ Saved to server (v'+P.cloud.ver+')':'New plan — not saved to server yet')); }
-function autosave(){ clearTimeout(saveT); saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({core:core(),cloud:P.cloud,dirty}));}catch(e){}},600); }
+function status(){ msg(dirty?'● Unsaved changes':(P.cloud?'✓ Saved (v'+P.cloud.ver+')':'New plan — not saved to server yet')); }
+function autosave(){ clearTimeout(saveT); saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({core:core(),cloud:P.cloud,dirty}));}catch(e){msg('Draft could not be saved — use Backup to keep a copy.');}},600); }
 const hpush=()=>{und.push(JSON.stringify(core())); if(und.length>80) und.shift(); red=[];};
 function soft(){ dirty=true; autosave(); render(); status(); }
 function touch(){ dirty=true; autosave(); render(); panels(); status(); }
@@ -2622,7 +2629,7 @@ function load(raw,meta,mark){
   if(d.converted) msg('Plan converted to this editor — check it, then press Save');
 }
 function finish(){ if(!chain) return; const it=cur().it; if(chain.pts.length<(chain.t=='rv'?3:2)) it.splice(it.indexOf(chain),1); else S=[chain]; chain=null; hover=null; touch(); }
-function setTool(t){ finish(); tool=t; q('#pdTools').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t==t)); q('#pdCv').style.cursor=t=='hand'?'grab':(t=='sel'?'default':'crosshair'); panels(); render(); }
+function setTool(t){ finish(); tool=t; const info=TL.find(x=>x[0]===t); if(q('#pdHint'))q('#pdHint').textContent=info?info[2]+(['w','g','d','r','rd'].includes(t)?' • Double-click or Enter to finish':''):''; q('#pdTools').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t==t)); q('#pdCv').style.cursor=t=='hand'?'grab':(t=='sel'?'default':'crosshair'); panels(); render(); }
 
 /* ---------- pointer ---------- */
 function down(e){
@@ -2649,7 +2656,7 @@ function down(e){
     render();
   } else if(tool=='rv'){ hpush(); const b={t:'rv',sh:opt.v,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:'',dim:true}; it.push(b); S=[b]; drag={k:'box',b}; }
   else if(tool=='st'){ hpush(); const b={t:'st',sh:opt.u,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:'',dim:false}; it.push(b); S=[b]; drag={k:'stupa',b,c:pt}; }
-  else if(tool=='b'||tool=='o'){ hpush(); const b={t:tool,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:''}; it.push(b); S=[b]; drag={k:'box',b}; }
+  else if(tool=='b'||tool=='o'||BUILDOBJ[tool]){ hpush(); const b={t:tool,x1:pt[0],y1:pt[1],x2:pt[0],y2:pt[1],l:''}; it.push(b); S=[b]; drag={k:'box',b}; }
   else if(tool=='c'){ hpush(); const c={t:'c',x:pt[0],y:pt[1],a:90,m:'s',d:''}; it.push(c); S=[c]; drag={k:'rotc',c}; touch(); }
   else { hpush(); const o2={t:tool=='t'?'tx':tool,x:pt[0],y:pt[1]}; if(tool=='e') o2.k=opt.e; if(tool=='t') o2.s='Text'; it.push(o2); S=[o2]; touch(); if(tool=='t') setTool('sel'); }
 }
@@ -2722,9 +2729,9 @@ function props(){
   if(i.t=='st'){ const g=stGeo(i); h+=fld('Name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Temple Stupa">')+fld('Style',sel('sh',i.sh||'terrace',Object.entries(STU)))
     +(i.sh=='plat'?lenF('Platform width','sw',2*g.h*mpu()):'')+lenF('Dome diameter','sd',2*g.r*mpu())+'<label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show diameter on plan</label>'; }
   if(i.t=='rd') h+=fld('Road name','<input data-f="l" value="'+E(i.l||'')+'" placeholder="e.g. Main road">')+lenF('Width','rw',lim(i.w,1,6000,60)*mpu())+'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div><label class="pd-ck"><input type="checkbox" data-f="cl"'+(i.cl!==false?' checked':'')+'> Centre line</label><label class="pd-ck"><input type="checkbox" data-f="dim"'+(i.dim?' checked':'')+'> Show length and width on plan</label>';
-  if(i.x1!=null&&i.t!='rv'&&i.t!='st') h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area']]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
+  if(i.x1!=null&&i.t!='rv'&&i.t!='st') h+=fld('Label','<input data-f="l" value="'+E(i.l||'')+'">')+fld('Kind',sel('t',i.t,[['b','Building'],['o','Open area'],...Object.entries(BUILDOBJ)]))+fld('X1 / Y1',num('x1',i.x1)+num('y1',i.y1))+fld('X2 / Y2',num('x2',i.x2)+num('y2',i.y2));
   if(i.pts&&!ground(i)){ const k=i.t=='r'?sel('k',i.k||'c',Object.keys(WK).map(x=>[x,WK[x][0]])):(i.t!='m'?sel('t',i.t,[['w','Wall'],['g','Glass'],['d','Boundary']]):''); h+=fld('Kind',k||'Measure')+(i.t=='m'?fld('Distance ('+un(i.u)[0]+')','<input type="number" step="any" min="0" data-ml="1" value="'+mVal(plen(i.pts),i.u)+'">')+'<div class="pd-n">Type the real distance and press Enter.</div>'+fld('Text position',sel('tp',i.tp||'',TPOS))+'<div class="pd-n">Or drag the number anywhere on the plan.</div><div class="pd-r"><button data-a="lblreset">Reset text position</button></div>'+fld('Unit',sel('u',i.u||'',[['','Same as plan']].concat(Object.keys(UN).map(x=>[x,UN[x][3]])))):'')+(i.t=='m'?'':'<div class="pd-n">'+i.pts.length+' points · length '+fmt(plen(i.pts))+'</div>'); }
-  if(i.x1!=null&&i.t!='rv'&&i.t!='st') h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
+  if(i.x1!=null&&i.t!='rv'&&i.t!='st'&&!BUILDOBJ[i.t]) h+='<div class="pd-n">Split into parts: ▥ side by side, ▤ stacked</div><div class="pd-r">'+splitButtons()+'</div>';
   if(i.t=='door') h+=fld('Door type',sel('k',i.k||'s',Object.entries(DOORS)))+lenF('Width','dw',doorW(i)*mpu())+fld('Angle °',num('a',i.a))+'<div class="pd-r"><button data-flip="hg">⇆ Hinge side</button><button data-flip="fl">⇅ Opening side</button></div>';
   if(i.t=='e') h+=fld('Equipment',sel('k',i.k||'sw',Object.keys(EQ).map(x=>[x,EQ[x][1]])));
   if(i.t=='tx') h+=fld('Text','<input data-f="s" value="'+E(i.s)+'">');
@@ -2778,13 +2785,14 @@ function sheetPdf(d,s,idx,total){
   /* drawing area */
   const AX=40, AY=42, AW=740, AH=PH-AY-120, it=s.it, pts=[];
   it.forEach(i=>{(i.pts||[]).forEach(p=>pts.push(p)); if(i.t=='rd'){const b=bb(i); pts.push([b[0],b[1]],[b[2],b[3]]);} if(i.x1!=null) pts.push([i.x1,i.y1],[i.x2,i.y2]); if(i.x!=null) pts.push([i.x,i.y]);});
-  if(P.mw) pts.push([0,0],[MW(),MH()]);
+  if(P.mw||s.trace) pts.push([0,0],[MW(),MH()]);
   d.setDrawColor(229,231,235); d.setLineWidth(.3); for(let x=AX;x<=AX+AW;x+=40) d.line(x,AY,x,AY+AH); for(let y=AY;y<=AY+AH;y+=40) d.line(AX,y,AX+AW,y);
   d.setDrawColor(...grey); d.setLineWidth(.6); d.rect(AX,AY,AW,AH);
   if(P.mw){ d.setTextColor(...grey); d.setFont('helvetica','normal'); d.setFontSize(8); d.text('Map size: '+fmt(MW()*mpu())+' x '+fmt(MH()*mpu()),AX+4,AY+AH-5); }
   if(pts.length){
     const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]), x0=Math.min(...xs)-40, x1=Math.max(...xs)+40, y0=Math.min(...ys)-40, y1=Math.max(...ys)+40;
     const k=Math.min(AW/(x1-x0),AH/(y1-y0)), ox=AX+(AW-(x1-x0)*k)/2, oy=AY+(AH-(y1-y0)*k)/2, T=(x,y)=>[ox+(x-x0)*k,oy+(y-y0)*k];
+    if(s.trace&&s.trace.print&&!s.trace.hidden){const b=traceBox(s.trace), a=T(b.x,b.y); d.saveGraphicsState(); d.setGState(new d.GState({opacity:s.trace.opacity})); d.addImage(s.trace.data,'JPEG',a[0],a[1],b.w*k,b.h*k); d.restoreGraphicsState();}
     const path=(q,st,closed)=>d.lines(q.slice(1).map((p,j)=>[p[0]-q[j][0],p[1]-q[j][1]]),q[0][0],q[0][1],[1,1],st,closed);
     const M2=a=>a.map(p=>T(p[0],p[1]));
     it.forEach(i=>{ if(i.t!='rv') return;
@@ -2825,6 +2833,7 @@ function sheetPdf(d,s,idx,total){
       else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([5,3]); d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'S'); dash([]);}
       if(i.l){d.setTextColor(...navy); d.setFont('helvetica','bold'); d.setFontSize(8*zs(i)); d.text(i.l,(a[0]+b[0])/2,(a[1]+b[1])/2+3,{align:'center'});}
     }});
+    it.forEach(i=>{if(!BUILDOBJ[i.t])return;const [x,y,X,Y]=bb(i),a=T(x,y),b=T(X,Y);d.setDrawColor(71,85,105);d.setLineWidth(.8);d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'S');objectLines(i).forEach(l=>{const u=T(l[0],l[1]),v=T(l[2],l[3]);d.line(...u,...v);});d.setTextColor(51,65,85);d.setFont('helvetica','normal');d.setFontSize(7);d.text(i.l||BUILDOBJ[i.t],(a[0]+b[0])/2,b[1]+7,{align:'center'});});
     it.forEach(i=>{ if(!i.pts||ground(i)) return; const q=i.pts.map(p=>T(p[0],p[1]));
       for(let j=1;j<q.length;j++){
         if(i.t=='w'){d.setDrawColor(0,0,0); d.setLineWidth(3*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
@@ -2886,25 +2895,59 @@ function sheetPdf(d,s,idx,total){
   if(eu.length){y+=16; d.setFont('helvetica','bold'); d.setFontSize(8); d.text('KEY',RX+8,y); d.setFont('helvetica','normal'); d.setFontSize(7.5); d.splitTextToSize(eu.map(k=>EQ[k][0]+' = '+EQ[k][1]).join(',  '),RW-16).forEach(t=>{y+=11; d.text(t,RX+8,y);});}
 }
 
-function loadJs(src){return new Promise((ok,no)=>{ if(document.querySelector('script[src="'+src+'"]')) return ok(); const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>no(new Error('Could not load the PDF library (check internet).')); document.head.appendChild(s); });}
+const libraryLoads=new Map();
+function loadJs(src){if(libraryLoads.has(src))return libraryLoads.get(src);const promise=new Promise((ok,no)=>{const el=document.createElement('script');el.src=src;el.onload=()=>ok();el.onerror=()=>{el.remove();no(new Error('Missing local library: '+src+'. Upload the PDF library files beside index.html.'));};document.head.appendChild(el);});libraryLoads.set(src,promise);promise.catch(()=>libraryLoads.delete(src));return promise;}
 async function pdf(){
   msg('Preparing PDF…');
-  try{ await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  try{ await loadJs('jspdf.umd.min.js');
     const d=pdfUnicode(new window.jspdf.jsPDF({unit:'pt',format:'a3',orientation:'landscape'})); P.sh.forEach((s,i)=>{ if(i) d.addPage(); sheetPdf(d,s,i,P.sh.length); });
     d.save('CCTV_Plans_'+((P.proj||'Project').replace(/[^\p{L}\p{M}\p{N}\u200d]+/gu,'_'))+'.pdf'); msg('PDF downloaded'); }
   catch(e){ msg(''); alert(e.message||'Could not create the PDF.'); }
 }
 
 /* ---------- build UI ---------- */
+function traceBox(t){const w=Math.min(MW(),MH()*t.ratio),h=w/t.ratio; return {x:(MW()-w)/2+(t.dx||0),y:(MH()-h)/2+(t.dy||0),w:w*(t.zoom||1),h:h*(t.zoom||1)};}
+function traceCanvas(c){return {data:c.toDataURL('image/jpeg',.78),ratio:c.width/c.height,opacity:.4,zoom:1,dx:0,dy:0,print:true,hidden:false};}
+async function importTrace(f){
+ const target=P, floor=cur(); msg('Loading trace...');
+ try{let traces=[];
+ if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
+ await loadJs('pdf.min.js'); if(!window.pdfjsLib)throw Error('Invalid PDF.js library. Upload the correct PDF library files.'); await loadJs('pdf.worker.min.js'); if(!window.pdfjsWorker?.WorkerMessageHandler)throw Error('Invalid PDF.js worker. Upload the correct PDF library files.'); const pdfjsLib=window.pdfjsLib; pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.js',document.baseURI).href;
+ const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise;
+ try{const choice=prompt('PDF has '+doc.numPages+' pages. Enter a page number, or ALL to import each page to a separate floor.','1'); if(choice===null)return;
+ const pages=choice.trim().toUpperCase()==='ALL'?Array.from({length:doc.numPages},(_,i)=>i+1):[Number(choice)];
+ if(pages.some(n=>!Number.isInteger(n)||n<1||n>doc.numPages)||pages.length>20)throw Error('Choose valid pages (maximum 20 per import).');
+ for(const n of pages){const pg=await doc.getPage(n),v=pg.getViewport({scale:1}),vp=pg.getViewport({scale:Math.min(3,1800/Math.max(v.width,v.height))}),c=document.createElement('canvas'); c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height); await pg.render({canvasContext:c.getContext('2d'),viewport:vp,background:'white'}).promise; traces.push({...traceCanvas(c),name:f.name+' - page '+n});}
+ }finally{await doc.destroy();}
+ }else{const im=await createImageBitmap(f),c=document.createElement('canvas'),k=Math.min(1,1800/Math.max(im.width,im.height));c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));const cx=c.getContext('2d');cx.fillStyle='white';cx.fillRect(0,0,c.width,c.height);cx.drawImage(im,0,0,c.width,c.height);im.close();traces=[{...traceCanvas(c),name:f.name}];}
+ if(P!==target||!P.sh.includes(floor))throw Error('Plan changed during import. Please retry.'); if(floor.trace&&!confirm('Replace existing trace on this floor?'))return;
+ finish();hpush();floor.trace=traces[0];for(const t of traces.slice(1)){const sh=mkSheet(P.sh.length);sh.trace=t;P.sh.push(sh);}touch();fit();msg('Trace imported. Save the plan to keep it.');
+ }catch(e){alert(e.message||'Trace import failed');status();}}
+function traceAction(action){const t=cur().trace;if(!t){alert('No trace on this floor. Use Import PDF / Image first.');return;}if(!action)return;const a=action.toUpperCase();if(a==='I'){q('#pdFile').click();return;}if(a==='C'){const i=S[0];if(!i||i.t!=='m'||!i.pts||i.pts.length<2){alert('Draw and select a measurement line along a known distance first.');return;}const n=Number(prompt('Actual distance in '+un()[0],toU(plen(i.pts))));if(n>0){hpush();P.scale*=fromU(n)/plen(i.pts);touch();}return;}if(a==='R'){const im=new Image(),floor=cur();im.onload=()=>{if(cur()!==floor||floor.trace!==t)return;const c=document.createElement('canvas');c.width=im.height;c.height=im.width;const x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(im,0,0);hpush();Object.assign(t,{data:c.toDataURL('image/jpeg',.85),ratio:c.width/c.height});touch();};im.src=t.data;return;}if(a==='S'){const v=prompt('Scale percent, horizontal offset, vertical offset (drawing units)',[t.zoom*100,t.dx,t.dy].join(','));if(v===null)return;const n=v.split(',').map(Number);if(n.length!==3||n.some(x=>!Number.isFinite(x))||n[0]<=0||n[0]>500)return;hpush();[t.zoom,t.dx,t.dy]=[n[0]/100,n[1],n[2]];}else if(a==='H'){hpush();t.hidden=!t.hidden;}else if(a==='P'){hpush();t.print=!t.print;}else if(a==='D'){if(!confirm('Delete trace from this floor?'))return;hpush();delete cur().trace;}else return;touch();}
+function traceSettings(){
+ const t=cur().trace, panel=document.createElement('dialog'); panel.className='pd-dialog';
+ panel.innerHTML='<h2>PDF / Image trace</h2><p>'+ (t?E(t.name||'Imported background'):'No background on this floor.')+'</p><div class="pd-dialog-actions"></div><button data-close>Done</button>';
+ const actions=t?[['H',t.hidden?'Show background':'Hide background'],['P',t.print?'Exclude from PDF':'Include in PDF'],['R','Rotate 90 degrees'],['S','Resize / position'],['C','Calibrate scale'],['D','Remove background'],['I','Replace background']]:[['I','Import PDF / image']];
+ const area=panel.querySelector('.pd-dialog-actions'); for(const [id,label] of actions){const b=document.createElement('button');b.textContent=label;b.onclick=()=>{panel.close();if(id==='I')q('#pdFile').click();else traceAction(id);};area.appendChild(b);}
+ panel.querySelector('[data-close]').onclick=()=>panel.close();panel.addEventListener('close',()=>panel.remove());q('#pd').appendChild(panel);panel.showModal();
+}
 function build(){
   if(built) return;
   const st=document.createElement('style');
   st.textContent='.pd{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:#2b2d31;color:#e6e8eb;font:13px/1.4 Inter,Segoe UI,Arial,sans-serif}.pd.hidden{display:none}.pd button{width:auto;margin:0;padding:6px 10px;border:1px solid #4a4d55;background:#3a3d44;color:#e6e8eb;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500}.pd button:hover{background:#4a4e57}.pd button.on,.pd button.pri{background:#1f6feb;border-color:#1f6feb;color:#fff}.pd input,.pd select{width:100%;margin:0;padding:5px 7px;background:#1f2023;color:#e6e8eb;border:1px solid #4a4d55;border-radius:5px;font-size:12px}.pd input[type=checkbox]{width:auto}.pd input[type=range]{width:90px;padding:0}.pd-top{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#1f2023;border-bottom:1px solid #111}.pd-top input#pdName{width:220px;font-weight:600}.pd-top select#pdUnit{width:auto}.pd-sp{flex:1}.pd-main{flex:1;display:flex;min-height:0}.pd-tools{width:46px;background:#232427;display:flex;flex-direction:column;gap:4px;padding:6px;overflow:auto}.pd-tools button{width:34px!important;height:34px;padding:0!important;font-size:15px}.pd-cv{flex:1;background:#4a4d55;position:relative;overflow:hidden}#pdSvg{width:100%;height:100%;display:block;touch-action:none;user-select:none}.pd-side{width:290px;background:#2b2d31;border-left:1px solid #111;overflow:auto}.pd-sec{padding:8px 10px;border-bottom:1px solid #1f2023}.pd-sec h4{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#9aa0aa}.pd-f{display:flex;align-items:center;gap:6px;margin:4px 0}.pd-f label{flex:0 0 92px;color:#9aa0aa;font-size:11px}.pd-r,.pd-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.pd-n{color:#9aa0aa;font-size:12px;padding:4px 0}.pd-ck{display:block;margin:4px 0;font-size:12px}.pd-lay{max-height:220px;overflow:auto}.pd-l{display:flex;align-items:center;gap:4px;padding:3px 4px;border-radius:4px;cursor:pointer}.pd-l span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pd-l:hover{background:#383b42}.pd-l.on{background:#1f4f9a}.pd-l button{padding:0 4px!important;border:0!important;background:none!important}.pd-c{display:flex;gap:6px;align-items:center;margin:3px 0}.pd-c b{flex:0 0 20px;height:20px;border-radius:50%;background:#d62828;color:#fff;text-align:center;line-height:20px;font-size:11px}.pd-w{display:flex;justify-content:space-between;margin-top:4px}.pd-st{display:flex;gap:18px;padding:3px 12px;background:#1f2023;border-top:1px solid #111;color:#9aa0aa;font-size:11px}.pd-st span:nth-child(2){flex:1}';
+  st.textContent+=`.pd-top{flex-wrap:wrap;gap:7px;background:#142238;padding:10px}.pd-tools{width:188px;flex-shrink:0;background:#142238;padding:8px;gap:8px}.pd-toolgroup h4{font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:#9fb4cf;margin:8px 4px 5px}.pd-tools button{width:100%!important;height:34px;display:flex;align-items:center;gap:7px;padding:4px 7px!important;text-align:left;background:#21334b;border-color:#30465f;font-size:12px}.pd-tools button.on{background:#1765c5;border-color:#79b7ff}.pd-ti{width:22px;text-align:center;font-size:16px}.pd-tn{flex:1}.pd-tools kbd{font-size:10px;color:#c4d3e5}.pd-side{width:285px;flex-shrink:0;background:#1e2c40}.pd-sec h4{color:#b9d0eb}.pd-cv{min-width:0;background:#64748b}.pd-hint{position:absolute;top:10px;left:10px;z-index:2;pointer-events:none;background:#142238;color:white;padding:7px 12px;border-radius:6px;max-width:90%;font-size:12px}.pd-dialog{background:#1e2c40;color:white;border:1px solid #526781;border-radius:12px;padding:24px;max-width:90vw;width:360px}.pd-dialog::backdrop{background:#0008}.pd-dialog-actions{display:grid;gap:8px;margin:16px 0}.pd-dialog-actions button{text-align:left;padding:10px}.pd button:focus-visible{outline:2px solid #8dcaff;outline-offset:2px}@media(max-width:1000px){.pd-tools{width:155px}.pd-side{width:235px}.pd-tools kbd{display:none}}`;
   document.head.appendChild(st);
   const d=document.createElement('div'); d.id='pd'; d.className='pd hidden';
-  d.innerHTML='<div class="pd-top"><button data-a="close">✕ Close</button><input id="pdName" placeholder="Plan / site name"><button data-a="undo" title="Ctrl+Z">↶</button><button data-a="redo" title="Ctrl+Y">↷</button><button data-a="fit" title="Ctrl+0">Fit</button><span id="pdZ">100%</span><button data-a="grid" class="on">Grid</button><button data-a="snap" class="on">Snap</button><select id="pdUnit" title="Measurement unit"><option value="cm">cm</option><option value="m">m</option><option value="km">km</option><option value="ft">feet</option></select><button data-a="bg">🖼 Trace image</button><input type="range" id="pdBgO" min="5" max="100" value="40" title="Image opacity"><span class="pd-sp"></span><button data-a="copen">☁ Open</button><button data-a="csave" class="pri" title="Ctrl+S">☁ Save</button><button data-a="chist">🕘 History</button><button data-a="pdf">⬇ PDF</button></div><div class="pd-main"><div class="pd-tools" id="pdTools"></div><div class="pd-cv" id="pdCv"><svg id="pdSvg"></svg></div><div class="pd-side" id="pdSide"></div></div><div class="pd-st"><span id="pdXY">x 0   y 0</span><span id="pdMsg"></span><span id="pdSel"></span></div><input type="file" id="pdFile" accept="image/*" hidden>';
+  d.innerHTML='<div class="pd-top"><button data-a="close">✕ Close</button><input id="pdName" placeholder="Plan / site name"><button data-a="undo" title="Ctrl+Z">↶</button><button data-a="redo" title="Ctrl+Y">↷</button><button data-a="fit" title="Ctrl+0">Fit</button><span id="pdZ">100%</span><button data-a="grid" class="on">Grid</button><button data-a="snap" class="on">Snap</button><select id="pdUnit" title="Measurement unit"><option value="cm">cm</option><option value="m">m</option><option value="km">km</option><option value="ft">feet</option></select><button data-a="bg">🖼 Import PDF / Image</button><button data-a="trace">Trace settings</button><input type="range" id="pdBgO" min="0" max="100" value="40" title="Image opacity"><span class="pd-sp"></span><button data-a="copen">Open</button><button data-a="csave" class="pri" title="Ctrl+S">Save</button><button data-a="chist">🕘 History</button><button data-a="pdf">⬇ PDF</button></div><div class="pd-main"><div class="pd-tools" id="pdTools"></div><div class="pd-cv" id="pdCv"><svg id="pdSvg"></svg></div><div class="pd-side" id="pdSide"></div></div><div class="pd-st"><span id="pdXY">x 0   y 0</span><span id="pdMsg"></span><span id="pdSel"></span></div><input type="file" id="pdFile" accept="image/*,application/pdf,.pdf" hidden>';
   document.body.appendChild(d); built=true;
-  q('#pdTools').innerHTML=TL.map(t=>'<button data-t="'+t[0]+'" title="'+t[2]+'">'+t[3]+'</button>').join('');
+  const groups=[['Navigation',['sel','hand']],['CCTV & network',['c','v','e','r']],['Building plan',['w','g','k','b','s','d','o','p']],['Building objects',Object.keys(BUILDOBJ)],['Site features',['rd','rv','st']],['Annotation',['m','t']]];
+  const names={...BUILDOBJ,sel:'Select / move',hand:'Pan view',c:'Camera',v:'DVR / NVR',e:'Equipment',r:'Cable / wire',w:'Wall',g:'Glass / window',k:'Door',b:'Building',s:'Split building',d:'Boundary',o:'Open area',p:'Pillar',rd:'Road',rv:'Reservoir',st:'Stupa / dome',m:'Measure',t:'Text'};
+  q('#pdTools').innerHTML=groups.map(([name,ids])=>'<section class="pd-toolgroup"><h4>'+name+'</h4>'+ids.map(id=>{const t=TL.find(x=>x[0]===id);return '<button data-t="'+id+'" title="'+E(t[2])+'"><span class="pd-ti">'+t[3]+'</span><span class="pd-tn">'+names[id]+'</span><kbd>'+t[1]+'</kbd></button>';}).join('')+'</section>').join('');
+  const top=d.querySelector('.pd-top');top.querySelector('[data-a=undo]').textContent='Undo';top.querySelector('[data-a=redo]').textContent='Redo';top.querySelector('[data-a=pdf]').textContent='Export PDF';
+  top.querySelector('[data-a=fit]').insertAdjacentHTML('beforebegin','<button data-a="minus" title="Zoom out">−</button><button data-a="plus" title="Zoom in">+</button>');
+  top.querySelector('[data-a=trace]').insertAdjacentHTML('afterend','<button data-a="backup">Backup</button><button data-a="restore">Restore</button><button data-a="pro">Engineering / BOQ</button><button data-a="help">Help</button>');
+  q('#pdCv').insertAdjacentHTML('afterbegin','<div id="pdHint" class="pd-hint"></div>');
+
   q('#pdTools').onclick=e=>{const b=e.target.closest('button'); if(b) setTool(b.dataset.t);};
   const sv=svg(); sv.addEventListener('pointerdown',down); sv.addEventListener('pointermove',move); sv.addEventListener('pointerup',up); sv.addEventListener('pointercancel',up);
   sv.addEventListener('dblclick',finish); sv.addEventListener('contextmenu',e=>e.preventDefault()); sv.addEventListener('wheel',wheel,{passive:false});
@@ -2913,12 +2956,17 @@ function build(){
   d.querySelector('.pd-top').addEventListener('click',e=>{
     const a=e.target.closest('button'); if(!a) return; const k=a.dataset.a;
     if(k=='close') close(); else if(k=='undo') undo(); else if(k=='redo') redo(); else if(k=='fit') fit();
+    else if(k==='plus'||k==='minus'){const f=k==='plus'?.8:1.25;vb.x+=(1-f)*vb.w/2;vb.y+=(1-f)*vb.h/2;vb.w*=f;render();}
+    else if(k==='backup'){finish();const url=URL.createObjectURL(new Blob([JSON.stringify(core())],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=(P.proj||'CCTV-plan').replace(/[^a-z0-9 _-]/gi,'_')+'.cctv.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    else if(k==='restore'){const input=document.createElement('input');input.type='file';input.accept='.json';input.onchange=async()=>{try{const raw=JSON.parse(await input.files[0].text());if(!raw||!Array.isArray(raw.sh)||!raw.sh.length||!raw.sh.every(x=>Array.isArray(x.it)))throw Error('Invalid plan backup');if(dirty&&!confirm('Replace current unsaved drawing?'))return;load(raw,null,true);setTool('sel');fit();}catch(e){alert(e.message);}};input.click();}
+    else if(k==='pro'){professional();}
+    else if(k==='help'){alert('Keyboard shortcuts: '+TL.map(t=>t[1]+' = '+t[2]).join('\n')+'\nCtrl+S Save • Ctrl+Z Undo • Ctrl+Y Redo • Space Pan • Enter Finish • Esc Select');}
     else if(k=='grid'){gridOn=!gridOn; a.classList.toggle('on',gridOn); render();} else if(k=='snap'){snapOn=!snapOn; a.classList.toggle('on',snapOn);}
-    else if(k=='bg'){ if(bg){ if(confirm('Remove the trace image?')){bg=null;render();} } else q('#pdFile').click(); }
-    else if(k=='copen') cloud.list(); else if(k=='csave') save(); else if(k=='chist') cloud.history(); else if(k=='pdf') pdf();
+    else if(k=='bg'){ q('#pdFile').click(); }
+    else if(k=='trace') traceSettings(); else if(k=='copen') cloud.list(); else if(k=='csave') save(); else if(k=='chist') cloud.history(); else if(k=='pdf') pdf();
   });
-  q('#pdFile').onchange=e=>{const f=e.target.files[0]; if(f){bg=URL.createObjectURL(f); render();} e.target.value='';};
-  q('#pdBgO').oninput=e=>{bgop=e.target.value/100; render();};
+  q('#pdFile').onchange=e=>{const f=e.target.files[0]; if(f) importTrace(f); e.target.value='';};
+  q('#pdBgO').oninput=e=>{if(cur().trace){cur().trace.opacity=e.target.value/100;soft();}};
   q('#pdUnit').onchange=e=>{ finish(); hpush(); P.unit=e.target.value; e.target.blur(); touch(); };
   q('#pdName').oninput=e=>{P.proj=e.target.value; soft();};
   const side=q('#pdSide');
@@ -2973,7 +3021,7 @@ function build(){
   window.addEventListener('beforeunload',e=>{ if(open&&dirty){ e.preventDefault(); e.returnValue=''; } });
 }
 function key(e){
-  if(!open) return; const t=e.target.tagName; if(t=='INPUT'||t=='SELECT'||t=='TEXTAREA') return; const c=e.ctrlKey||e.metaKey, k=e.key.toLowerCase();
+  if(!open||document.querySelector('dialog[open]')) return; const t=e.target.tagName; if(t=='INPUT'||t=='SELECT'||t=='TEXTAREA') return; const c=e.ctrlKey||e.metaKey, k=e.key.toLowerCase();
   if(e.code=='Space'){ space=true; e.preventDefault(); return; }
   if(c){ if(k=='z'){e.preventDefault(); e.shiftKey?redo():undo();} else if(k=='y'){e.preventDefault(); redo();} else if(k=='s'){e.preventDefault(); save();}
     else if(k=='c'){copy();} else if(k=='v'){e.preventDefault(); paste();} else if(k=='d'){e.preventDefault(); copy(); paste();} else if(k=='a'){e.preventDefault(); S=cur().it.filter(i=>!i.hd&&!i.lk); panels(); render();} else if(k=='0'){e.preventDefault(); fit();} return; }
@@ -2985,6 +3033,15 @@ function key(e){
   else if(k=='+'||k=='=') { vb.x+=vb.w*.1; vb.y+=vb.h*.1; vb.w*=.8; render(); } else if(k=='-'){ vb.x-=vb.w*.125; vb.y-=vb.h*.125; vb.w*=1.25; render(); }
   else { const m=TL.find(x=>x[1].toLowerCase()==k); if(m) setTool(m[0]); }
 }
+function professional(){
+ finish(); const rows=new Map(), cameras=[], devices=[]; const add=(name,unit,qty)=>{const k=name+'|'+unit;const r=rows.get(k)||{name,unit,qty:0};r.qty+=qty;rows.set(k,r);};
+ P.sh.forEach((sh,fi)=>{let n=0;sh.it.forEach(i=>{if(i.t==='c'){n++;const id='F'+(fi+1)+'-C'+String(n).padStart(2,'0');cameras.push({id,floor:sh.title||sh.name||'Floor '+(fi+1),description:i.d||'',range:view(i,0).r*mpu(),angle:i.m==='d'?360:view(i,0).f});add('Camera','pcs',1);}else if(i.t==='v'){add('DVR / NVR','pcs',1);devices.push('F'+(fi+1)+' DVR / NVR');}else if(i.t==='e'){const name=(EQ[i.k]||EQ.sw)[1];add(name,'pcs',1);if(i.k==='sw')devices.push('F'+(fi+1)+' '+name);}else if(i.t==='r'&&Array.isArray(i.pts)){add((WK[i.k]||WK.c)[0],'m',plen(i.pts));}});});
+ const dlg=document.createElement('dialog');dlg.style.cssText='width:min(960px,94vw);max-height:88vh;overflow:auto;background:#142238;color:#fff;border:1px solid #64748b;border-radius:12px;padding:22px;font:14px Segoe UI,Arial';
+ const num=(id,label,val)=>'<label style="display:inline-block;margin:8px">'+label+' <input id="'+id+'" type="number" min="0" step="any" value="'+val+'" style="width:90px"></label>';
+ dlg.innerHTML='<h2>Project engineering & quotation</h2><p>All floors • '+cameras.length+' cameras • '+devices.length+' network devices. Includes hidden objects.</p><h3>Bill of quantities</h3><table style="width:100%;text-align:left"><thead><tr><th>Item</th><th>Unit</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>'+[...rows.values()].map((r,j)=>'<tr><td>'+E(r.name)+'</td><td>'+r.unit+'</td><td>'+r.qty.toFixed(r.unit==='m'?2:0)+'</td><td><input type="number" min="0" step="any" value="0" data-price="'+j+'" style="width:100px"></td><td data-total="'+j+'">0</td></tr>').join('')+'</tbody></table>'+num('proLab','Labour (LKR)',0)+num('proWaste','Cable allowance %',10)+'<p id="proTotal"></p><h3>Storage & PoE estimates</h3>'+num('proBit','Mbps per camera',4)+num('proDays','Retention days',30)+num('proHours','Recording hours/day',24)+num('proWatts','Watts per camera',12)+num('proPorts','PoE ports per switch',8)+'<p id="proCalc"></p><h3>Camera schedule</h3><table style="width:100%;text-align:left"><tr><th>ID</th><th>Floor</th><th>Description</th><th>Range (m)</th><th>Angle</th></tr>'+cameras.map(c=>'<tr><td>'+c.id+'</td><td>'+E(c.floor)+'</td><td>'+E(c.description)+'</td><td>'+c.range.toFixed(1)+'</td><td>'+c.angle+'°</td></tr>').join('')+'</table><h3>Suggested network topology</h3><p>IP cameras → PoE switch(es) → NVR → router / monitoring client</p><p>Existing equipment: '+E(devices.join(', ')||'None placed')+'. This is a conceptual topology, not verified cable connectivity.</p><p>Coverage ranges are geometric estimates; walls and obstructions are not evaluated.</p><button data-export>Export BOQ CSV</button> <button data-close>Close</button>';
+ document.body.appendChild(dlg);const get=id=>Math.max(0,Number(dlg.querySelector('#'+id).value)||0);const rs=[...rows.values()];const qty=r=>r.qty*(r.unit==='m'?1+get('proWaste')/100:1);const price=j=>Math.max(0,Number(dlg.querySelector('[data-price="'+j+'"]').value)||0);const calc=()=>{let total=get('proLab');rs.forEach((r,j)=>{const a=qty(r)*price(j);total+=a;dlg.querySelector('[data-total="'+j+'"]').textContent=a.toFixed(2);});dlg.querySelector('#proTotal').textContent='Estimated total: LKR '+total.toFixed(2)+' (includes cable allowance and labour; excludes tax)';const n=cameras.length;dlg.querySelector('#proCalc').textContent='Storage: '+(n*get('proBit')*Math.min(24,get('proHours'))*3600*get('proDays')/8/1e6*1.2).toFixed(2)+' TB (20% reserve); PoE budget: '+Math.ceil(n*get('proWatts')*1.25)+' W (25% reserve); switches: '+Math.ceil(n/Math.max(1,Math.floor(get('proPorts'))))+' (camera ports only).';};dlg.addEventListener('input',calc);calc();dlg.querySelector('[data-close]').onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove());dlg.querySelector('[data-export]').onclick=()=>{const csv=[['Item','Unit','Quantity incl allowance','Unit price LKR','Amount LKR'],...rs.map((r,j)=>[r.name,r.unit,qty(r).toFixed(2),price(j), (qty(r)*price(j)).toFixed(2)]),['Labour','job',1,get('proLab'),get('proLab')]].map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download='CCTV-BOQ.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};dlg.showModal();
+}
+
 async function save(){ finish(); const ok=await cloud.save(''); if(ok){ dirty=false; status(); } }
 function close(){ if(dirty&&!confirm('You have unsaved changes. Close the editor anyway?\n(They stay on this computer as a draft.)')) return; finish(); q('#pd').classList.add('hidden'); open=false; if(window.PlanDesktop&&PlanDesktop.onClose) PlanDesktop.onClose(); }
 function openEditor(d,meta){
