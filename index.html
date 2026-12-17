@@ -2765,7 +2765,42 @@ function panels(){
 }
 
 /* ---------- PDF (same format as phone app) ---------- */
-function sheetPdf(d,s,idx,total){
+const planArea=PH=>({AX:40,AY:42,AW:740,AH:PH-42-120});
+/* draws a sheet with the same SVG code as the editor and returns it as a PNG */
+async function planPicture(s,idx,AW,AH){
+  const keep=P.cur, NS='http://www.w3.org/2000/svg'; let body='';
+  P.cur=idx; // text labels are placed using the items of the current sheet
+  try{
+    const vis=drawOrder(s.it).filter(i=>!i.hd), roads=vis.filter(i=>i.t=='rd'); let n=0, done=false;
+    const drawRoads=()=>{ if(!done){ done=true; [0,1,2].forEach(l=>roads.forEach(i=>body+=roadSvg(i,l))); } };
+    vis.forEach(i=>{ if(i.t=='rv'){ body+=itemSvg(i,n); return; } drawRoads(); if(i.t=='rd') return; if(i.t=='c') n++; body+=itemSvg(i,n); });
+    vis.forEach(i=>{ if(i.t=='m') body+=mLabelSvg(i); });
+  } finally{ P.cur=keep; }
+  const tr=s.trace, back=tr&&tr.print&&!tr.hidden?(b=>'<image href="'+E(tr.data)+'" x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'" opacity="'+tr.opacity+'"/>')(traceBox(tr)):'';
+  /* measure the real size of the drawing, including view angles and labels */
+  const probe=document.createElementNS(NS,'svg'), g=document.createElementNS(NS,'g');
+  probe.setAttribute('style','position:absolute;left:-99999px;top:0;width:10px;height:10px');
+  probe.appendChild(g); document.body.appendChild(probe); g.innerHTML=body;
+  const m=g.getBBox(); probe.remove();
+  let x0=m.x, y0=m.y, x1=m.x+m.width, y1=m.y+m.height;
+  if(!body){ x0=0; y0=0; x1=MW(); y1=MH(); }
+  if(P.mw||tr){ x0=Math.min(x0,0); y0=Math.min(y0,0); x1=Math.max(x1,MW()); y1=Math.max(y1,MH()); }
+  x0-=30; y0-=30; x1+=30; y1+=30;
+  const k=Math.min(AW/(x1-x0),AH/(y1-y0)), w=AW/k, h=AH/k, x=(x0+x1-w)/2, y=(y0+y1-h)/2, Q=4;
+  const rect='x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"';
+  const src='<svg xmlns="'+NS+'" viewBox="'+x+' '+y+' '+w+' '+h+'" width="'+AW*Q+'" height="'+Math.round(AH*Q)+'" font-family="Arial, sans-serif">'
+    +'<defs><pattern id="pg" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#9aa3b2" stroke-opacity=".35" stroke-width="'+.5/k+'"/></pattern></defs>'
+    +'<rect '+rect+' fill="#fff"/>'+back+'<rect '+rect+' fill="url(#pg)"/>'+body+'</svg>';
+  const url=URL.createObjectURL(new Blob([src],{type:'image/svg+xml;charset=utf-8'}));
+  try{
+    const img=new Image();
+    await new Promise((ok,no)=>{ img.onload=ok; img.onerror=()=>no(new Error('Could not draw the plan for the PDF.')); img.src=url; });
+    const cv=document.createElement('canvas'); cv.width=AW*Q; cv.height=Math.round(AH*Q);
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    return cv.toDataURL('image/png');
+  } finally{ URL.revokeObjectURL(url); }
+}
+function sheetPdf(d,s,idx,total,pic){
   s={...s,it:s.it.filter(i=>!i.hd)};
   const PW=d.internal.pageSize.getWidth(), PH=d.internal.pageSize.getHeight();
   const navy=[31,42,68], red=[214,40,40], blue=[42,111,219], grey=[107,114,128], lg=[238,240,244];
@@ -2779,96 +2814,14 @@ function sheetPdf(d,s,idx,total){
   d.setFont('helvetica','bold'); d.setFontSize(13); d.text(('CCTV INSTALLATION - '+(P.proj||'PROJECT')).toUpperCase(),285,by+28); d.text(('CCTV LAYOUT PLAN - '+(s.title||'')).toUpperCase(),285,by+64);
   const date=new Date().toLocaleDateString('en-GB').replace(/\//g,'-');
   [[780,'DRAWING NO.',s.no],[880,'SCALE','N.T.S'],[960,'DATE',date],[1060,'SHEET / REV',(idx+1)+' of '+total+' / A']].forEach(c=>{
-    d.setLineWidth(1); d.line(c[0],by,c[0],by+80); d.setFont('helvetica','normal'); d.setFontSize(7); d.text(c[1],c[0]+6,by+14); d.setFont('helvetica','bold'); d.setFontSize(11); d.text(String(c[2]||''),c[0]+6,by+38);});
-  d.setFont('helvetica','italic'); d.setFontSize(8); d.text('For quotation purposes only. Positions are indicative.',785,by+70);
+    d.setLineWidth(1); d.line(c[0],by,c[0],by+(c[0]==780?80:58)); d.setFont('helvetica','normal'); d.setFontSize(7); d.text(c[1],c[0]+6,by+14); d.setFont('helvetica','bold'); d.setFontSize(11); d.text(String(c[2]||''),c[0]+6,by+38);});
+  d.line(780,by+58,PW-20,by+58); d.setFont('helvetica','italic'); d.setFontSize(8); d.text('For quotation purposes only. Positions are indicative.',785,by+70);
 
-  /* drawing area */
-  const AX=40, AY=42, AW=740, AH=PH-AY-120, it=s.it, pts=[];
-  it.forEach(i=>{(i.pts||[]).forEach(p=>pts.push(p)); if(i.t=='rd'){const b=bb(i); pts.push([b[0],b[1]],[b[2],b[3]]);} if(i.x1!=null) pts.push([i.x1,i.y1],[i.x2,i.y2]); if(i.x!=null) pts.push([i.x,i.y]);});
-  if(P.mw||s.trace) pts.push([0,0],[MW(),MH()]);
-  d.setDrawColor(229,231,235); d.setLineWidth(.3); for(let x=AX;x<=AX+AW;x+=40) d.line(x,AY,x,AY+AH); for(let y=AY;y<=AY+AH;y+=40) d.line(AX,y,AX+AW,y);
+  /* drawing area: a picture of the editor's own drawing, so every size matches the screen */
+  const {AX,AY,AW,AH}=planArea(PH);
+  if(pic) d.addImage(pic,'PNG',AX,AY,AW,AH,undefined,'FAST');
   d.setDrawColor(...grey); d.setLineWidth(.6); d.rect(AX,AY,AW,AH);
   if(P.mw){ d.setTextColor(...grey); d.setFont('helvetica','normal'); d.setFontSize(8); d.text('Map size: '+fmt(MW()*mpu())+' x '+fmt(MH()*mpu()),AX+4,AY+AH-5); }
-  if(pts.length){
-    const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]), x0=Math.min(...xs)-40, x1=Math.max(...xs)+40, y0=Math.min(...ys)-40, y1=Math.max(...ys)+40;
-    const k=Math.min(AW/(x1-x0),AH/(y1-y0)), ox=AX+(AW-(x1-x0)*k)/2, oy=AY+(AH-(y1-y0)*k)/2, T=(x,y)=>[ox+(x-x0)*k,oy+(y-y0)*k];
-    if(s.trace&&s.trace.print&&!s.trace.hidden){const b=traceBox(s.trace), a=T(b.x,b.y); d.saveGraphicsState(); d.setGState(new d.GState({opacity:s.trace.opacity})); d.addImage(s.trace.data,'JPEG',a[0],a[1],b.w*k,b.h*k); d.restoreGraphicsState();}
-    const path=(q,st,closed)=>d.lines(q.slice(1).map((p,j)=>[p[0]-q[j][0],p[1]-q[j][1]]),q[0][0],q[0][1],[1,1],st,closed);
-    const M2=a=>a.map(p=>T(p[0],p[1]));
-    it.forEach(i=>{ if(i.t!='rv') return;
-      d.setFillColor(191,227,247); d.setDrawColor(27,108,168); d.setLineWidth(1.4*zs(i));
-      const b=bb(i), a=T(b[0],b[1]), w=(b[2]-b[0])*k, h=(b[3]-b[1])*k, cx=a[0]+w/2, cy=a[1]+h/2;
-      if(i.pts) path(M2(i.pts),'FD',true); else if(i.sh=='circle'||i.sh=='oval') d.ellipse(cx,cy,w/2,h/2,'FD'); else if(i.sh=='hex') path(M2(hexPts(b)),'FD',true);
-      else if(i.sh=='rect') d.rect(a[0],a[1],w,h,'FD'); else d.roundedRect(a[0],a[1],w,h,corner(b)*k,corner(b)*k,'FD');
-      d.setTextColor(15,76,117); d.setFont('helvetica','bold');
-      if(i.l){ d.setFontSize(8*zs(i)); d.text(i.l,cx,cy+(i.dim?-2:3),{align:'center'}); }
-      if(i.dim){ d.setFontSize(7*zs(i)); d.text(sizeText(i),cx,cy+(i.l?8:3),{align:'center'}); }
-    });
-    const roads=it.filter(i=>i.t=='rd'&&i.pts.length>1);
-    d.setLineCap('round'); d.setLineJoin('round');
-    roads.forEach(i=>{ d.setDrawColor(75,85,99); d.setLineWidth(roadW(i)*k+1.6); path(M2(i.pts),'S',false); });
-    roads.forEach(i=>{ d.setDrawColor(209,213,219); d.setLineWidth(roadW(i)*k); path(M2(i.pts),'S',false); });
-    d.setLineCap('butt');
-    roads.forEach(i=>{ if(i.cl!==false){ d.setDrawColor(255,255,255); d.setLineWidth(Math.max(.5,Math.min(1.4,roadW(i)*k/16))); dash([7,5]); path(M2(i.pts),'S',false); dash([]); }
-      const t=roadText(i), at=t&&roadLabel(i.pts); if(!at) return;
-      const f=Math.max(6,Math.min(9,roadW(i)*k*.4)), c=T(at.x,at.y), rad=at.a*Math.PI/180;
-      d.setTextColor(31,41,55); d.setFont('helvetica','bold'); d.setFontSize(f);
-      const half=d.getTextWidth(t)/2, down=f*.35;
-      d.text(t,c[0]-half*Math.cos(rad)-down*Math.sin(rad),c[1]-half*Math.sin(rad)+down*Math.cos(rad),{angle:-at.a});
-    });
-    d.setLineJoin('miter');
-    it.forEach(i=>{ if(i.t!='st') return;
-      const g=stGeo(i), c=T(g.x,g.y), R=g.r*k, H=g.h*k;
-      d.setDrawColor(107,84,32); d.setLineWidth(.9*zs(i));
-      if(i.sh=='plat'){ d.setFillColor(217,210,191); d.rect(c[0]-H,c[1]-H,2*H,2*H,'FD'); }
-      stRings(i).forEach(q=>{ d.setFillColor(q[1]); d.circle(c[0],c[1],R*q[0],'FD'); });
-      if(i.sh!='dome'){ const a=R*.22; d.setFillColor(232,199,102); d.rect(c[0]-a,c[1]-a,2*a,2*a,'FD'); d.setFillColor(201,154,30); d.circle(c[0],c[1],R*.12,'FD'); }
-      d.setTextColor(74,58,18); d.setFont('helvetica','bold');
-      if(i.l){ d.setFontSize(8*zs(i)); d.text(i.l,c[0],c[1]+H+10,{align:'center'}); }
-      if(i.dim){ d.setFontSize(7*zs(i)); d.text('Dia. '+fmt(2*g.r*mpu()),c[0],c[1]+H+(i.l?19:10),{align:'center'}); }
-    });
-    it.forEach(i=>{ if(i.t=='b'||i.t=='o'){
-      const a=T(Math.min(i.x1,i.x2),Math.min(i.y1,i.y2)), b=T(Math.max(i.x1,i.x2),Math.max(i.y1,i.y2));
-      if(i.t=='b'){d.setFillColor(...lg); d.setDrawColor(0,0,0); d.setLineWidth(2.2*zs(i)); d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'FD');}
-      else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([5,3]); d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'S'); dash([]);}
-      if(i.l){d.setTextColor(...navy); d.setFont('helvetica','bold'); d.setFontSize(8*zs(i)); d.text(i.l,(a[0]+b[0])/2,(a[1]+b[1])/2+3,{align:'center'});}
-    }});
-    it.forEach(i=>{if(!BUILDOBJ[i.t])return;const [x,y,X,Y]=bb(i),a=T(x,y),b=T(X,Y);d.setDrawColor(71,85,105);d.setLineWidth(.8);d.rect(a[0],a[1],b[0]-a[0],b[1]-a[1],'S');objectLines(i).forEach(l=>{const u=T(l[0],l[1]),v=T(l[2],l[3]);d.line(...u,...v);});d.setTextColor(51,65,85);d.setFont('helvetica','normal');d.setFontSize(7);d.text(i.l||BUILDOBJ[i.t],(a[0]+b[0])/2,b[1]+7,{align:'center'});});
-    it.forEach(i=>{ if(!i.pts||ground(i)) return; const q=i.pts.map(p=>T(p[0],p[1]));
-      for(let j=1;j<q.length;j++){
-        if(i.t=='w'){d.setDrawColor(0,0,0); d.setLineWidth(3*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
-        else if(i.t=='g'){d.setDrawColor(...blue); d.setLineWidth(3*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); d.setDrawColor(255,255,255); d.setLineWidth(zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
-        else if(i.t=='r'){const w=WP[i.k||'c']; d.setDrawColor(...w[0]); d.setLineWidth(1.6*zs(i)); dash(w[1]); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); dash([]);}
-        else if(i.t=='m'){d.setDrawColor(...blue); d.setLineWidth(.8*zs(i)); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}
-        else{d.setDrawColor(...grey); d.setLineWidth(zs(i)); dash([6,4]); d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]); dash([]);}
-      }
-      });
-    it.forEach(i=>{ if(i.t!='door') return; const sh=doorShape(i), M=a=>a.map(p=>T(p[0],p[1]));
-      d.setFillColor(255,255,255); poly(M(sh.gap),'F'); d.setDrawColor(...navy); d.setLineWidth(1);
-      sh.lines.forEach(l=>{const q=M(l); for(let j=1;j<q.length;j++) d.line(q[j-1][0],q[j-1][1],q[j][0],q[j][1]);}); });
-    it.forEach(i=>{ const c=i.x!=null?T(i.x,i.y):null, z=zs(i);
-      if(i.t=='p'){d.setFillColor(255,255,255); d.setDrawColor(0,0,0); d.setLineWidth(1); d.rect(c[0]-4*z,c[1]-4*z,8*z,8*z,'FD');}
-      else if(i.t=='v'){d.setFillColor(...navy); d.setDrawColor(0,0,0); d.setLineWidth(1); d.rect(c[0]-14*z,c[1]-7*z,28*z,14*z,'FD'); d.setTextColor(255); d.setFont('helvetica','bold'); d.setFontSize(6.5*z); d.text('DVR/NVR',c[0],c[1]+2.3*z,{align:'center'});}
-      else if(i.t=='e'){d.setFillColor(255,255,255); d.setDrawColor(...navy); d.setLineWidth(1); d.rect(c[0]-13*z,c[1]-6*z,26*z,12*z,'FD'); d.setTextColor(...navy); d.setFont('helvetica','bold'); d.setFontSize(6*z); d.text(EQ[i.k||'sw'][0],c[0],c[1]+2*z,{align:'center'});}
-      else if(i.t=='tx'){d.setTextColor(...grey); d.setFont('helvetica','bold'); d.setFontSize(10*z); d.text(i.s,c[0],c[1]);}
-    });
-    let n=0;
-    it.forEach(i=>{ if(i.t!='c') return; n++; const c=T(i.x,i.y), z=zs(i), m=i.m||'s';
-      d.saveGraphicsState(); d.setGState(new d.GState({opacity:.25})); d.setFillColor(...red); d.setDrawColor(...red); d.setLineWidth(.5);
-      const w=v=>{const R=26*v.r/62, q=[c], steps=Math.max(2,Math.ceil(v.f/10)); for(let s=0;s<=steps;s++){const r=(v.a-v.f/2+v.f*s/steps)*Math.PI/180; q.push([c[0]+R*Math.cos(r),c[1]+R*Math.sin(r)]);} q.push(c); poly(q,'FD');};
-      if(m=='d') d.circle(c[0],c[1],22*view(i,0).r/62,'FD'); else views(i).forEach(w);
-      d.restoreGraphicsState();
-      d.setFillColor(...red); d.setDrawColor(255,255,255); d.setLineWidth(1); d.circle(c[0],c[1],7.5*z,'FD');
-      d.setTextColor(255); d.setFont('helvetica','bold'); d.setFontSize((n>9?7:8)*z); d.text(String(n),c[0],c[1]+2.6*z,{align:'center'});
-    });
-    it.forEach(i=>{ if(i.t!='m'||i.pts.length<2) return;
-      const f=8*zs(i), c=mLabel(placed(i,it),i.pts.map(p=>T(p[0],p[1])),f*.75,k), rad=c.a*Math.PI/180, t=mText(plen(i.pts),i.u);
-      d.setFont('helvetica','bold'); d.setFontSize(f);
-      const half=d.getTextWidth(t)/2, x=c.x-half*Math.cos(rad)-f*.35*Math.sin(rad), y=c.y-half*Math.sin(rad)+f*.35*Math.cos(rad);
-      d.setDrawColor(255,255,255); d.setLineWidth(f*.28); d.setLineJoin('round'); d.text(t,x,y,{angle:-c.a,renderingMode:'stroke'});
-      d.setTextColor(...blue); d.text(t,x,y,{angle:-c.a,renderingMode:'fill'}); d.setLineJoin('miter');
-    });
-  }
   /* right panel: legend + schedule */
   const RX=795, RW=PW-RX-25, hd=(y,t)=>{d.setFillColor(...navy); d.rect(RX,y,RW,20,'F'); d.setTextColor(255); d.setFont('helvetica','bold'); d.setFontSize(10); d.text(t,RX+8,y+14);};
   hd(42,'LEGEND'); d.setFont('helvetica','normal'); d.setFontSize(9); d.setTextColor(0,0,0);
@@ -2900,7 +2853,8 @@ function loadJs(src){if(libraryLoads.has(src))return libraryLoads.get(src);const
 async function pdf(){
   msg('Preparing PDF…');
   try{ await loadJs('jspdf.umd.min.js');
-    const d=pdfUnicode(new window.jspdf.jsPDF({unit:'pt',format:'a3',orientation:'landscape'})); P.sh.forEach((s,i)=>{ if(i) d.addPage(); sheetPdf(d,s,i,P.sh.length); });
+    const d=pdfUnicode(new window.jspdf.jsPDF({unit:'pt',format:'a3',orientation:'landscape'})); const A=planArea(d.internal.pageSize.getHeight());
+    for(let i=0;i<P.sh.length;i++){ if(i) d.addPage(); sheetPdf(d,P.sh[i],i,P.sh.length,await planPicture(P.sh[i],i,A.AW,A.AH)); }
     d.save('CCTV_Plans_'+((P.proj||'Project').replace(/[^\p{L}\p{M}\p{N}\u200d]+/gu,'_'))+'.pdf'); msg('PDF downloaded'); }
   catch(e){ msg(''); alert(e.message||'Could not create the PDF.'); }
 }
